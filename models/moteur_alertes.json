@@ -1,0 +1,74 @@
+{
+  "seuils": {
+    "alerte": 0.12176558475067409,
+    "urgent": 0.9,
+    "investigation": 0.02,
+    "nb_regles_s": 2,
+    "confirmation": 0.0
+  },
+  "regles": [
+    {
+      "code": "U1",
+      "famille": "U",
+      "libelle": "Compte vidé : au moins 80 % du solde débité (≥ 1 000 DH)"
+    },
+    {
+      "code": "U2",
+      "famille": "U",
+      "libelle": "Nouveau bénéficiaire recevant au moins 30 % du solde (≥ 1 000 DH)"
+    },
+    {
+      "code": "S1",
+      "famille": "S",
+      "libelle": "Montant inhabituel : ≥ 3 fois le plus gros montant du même type sur 6 mois, ou type d'opération jamais utilisé (≥ 2 000 DH)"
+    },
+    {
+      "code": "S2",
+      "famille": "S",
+      "libelle": "Dépenses du jour ≥ 3 fois les débits mensuels habituels (≥ 2 000 DH)"
+    },
+    {
+      "code": "S3",
+      "famille": "S",
+      "libelle": "Opération de nuit pour un client qui n'agit jamais la nuit"
+    },
+    {
+      "code": "S4",
+      "famille": "S",
+      "libelle": "Limite mensuelle personnalisée dépassée"
+    },
+    {
+      "code": "S5",
+      "famille": "S",
+      "libelle": "Rafale : au moins 2 opérations dans l'heure précédente"
+    },
+    {
+      "code": "I1",
+      "famille": "I",
+      "libelle": "Argent reçu puis ressorti dans les 2 heures (compte relais)"
+    },
+    {
+      "code": "I2",
+      "famille": "I",
+      "libelle": "Réception d'un émetteur jamais vu sur un compte de moins de 60 jours (≥ 1 000 DH)"
+    }
+  ],
+  "evaluation_2022": {
+    "dossiers": {
+      "Investigation": 223,
+      "Suspecte": 501,
+      "Urgente": 215
+    },
+    "part_frauduleuse": {
+      "Investigation": 0.9507,
+      "Suspecte": 0.0,
+      "Urgente": 0.9953
+    },
+    "attaques": {
+      "victime_alertee": 1.0,
+      "premier_virement_urgent": 0.9437,
+      "mule_investiguee": 1.0,
+      "detectee": 1.0
+    }
+  }
+}
