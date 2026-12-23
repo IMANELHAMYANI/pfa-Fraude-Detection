@@ -46,7 +46,7 @@ Tables ajoutées pour le fonctionnement : `agences`, `acces_comptes`, `alerte_op
 | | `operations` | toutes les opérations (données brutes) | 1 058 975 |
 | | `importations_transactions` | imports de fichiers d'opérations | 1 |
 | Détection | `modeles` | versions du modèle, métriques, variables | 1 |
-| | `predictions` | score, niveau et motifs des opérations des clients | 537 469 |
+| | `predictions` | score, niveau et motifs des opérations des clients ; explication SHAP pour les 6 443 opérations en alerte | 537 469 |
 | | `alertes` | dossiers d'alerte (niveau, statut, analyste assigné) | 5 547 |
 | | `alerte_operations` | opérations de chaque dossier | 6 443 |
 | | `historique_alertes` | changements de statut des alertes | 12 401 |

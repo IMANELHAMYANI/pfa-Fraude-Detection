@@ -151,13 +151,13 @@ CREATE TABLE alertes (
 	FOREIGN KEY(analyste_id) REFERENCES utilisateurs (utilisateur_id)
 );
 
-CREATE INDEX ix_alertes_niveau ON alertes (niveau);
-
-CREATE INDEX ix_alertes_compte_id ON alertes (compte_id);
-
 CREATE INDEX ix_alertes_debut ON alertes (debut);
 
 CREATE INDEX ix_alertes_statut ON alertes (statut);
+
+CREATE INDEX ix_alertes_compte_id ON alertes (compte_id);
+
+CREATE INDEX ix_alertes_niveau ON alertes (niveau);
 
 CREATE TABLE attaques (
 	attaque_id VARCHAR(8) NOT NULL, 
@@ -206,6 +206,8 @@ CREATE TABLE operations (
 );
 
 CREATE INDEX ix_operations_compte_horodatage ON operations (compte_id, horodatage);
+
+CREATE INDEX ix_operations_partenaire ON operations (compte_partenaire);
 
 CREATE INDEX ix_operations_horodatage ON operations (horodatage);
 
@@ -274,15 +276,16 @@ CREATE TABLE predictions (
 	score FLOAT NOT NULL, 
 	niveau VARCHAR(14) NOT NULL, 
 	motifs VARCHAR(40), 
+	explication JSONB, 
 	calculee_le TIMESTAMP WITHOUT TIME ZONE DEFAULT now() NOT NULL, 
 	PRIMARY KEY (prediction_id), 
 	FOREIGN KEY(operation_id) REFERENCES operations (operation_id), 
 	FOREIGN KEY(modele_version) REFERENCES modeles (version)
 );
 
-CREATE INDEX ix_predictions_operation_id ON predictions (operation_id);
-
 CREATE INDEX ix_predictions_niveau ON predictions (niveau);
+
+CREATE INDEX ix_predictions_operation_id ON predictions (operation_id);
 
 CREATE TABLE verite_terrain (
 	operation_id VARCHAR(10) NOT NULL, 

@@ -18,8 +18,10 @@ import json
 import time
 from datetime import datetime, timedelta
 
+import joblib
 import numpy as np
 import pandas as pd
+from psycopg.types.json import Jsonb
 from sqlalchemy import text
 
 from fraudsense import config
@@ -44,7 +46,8 @@ UTILISATEURS_DEMO = [
 def copier(conn, table: str, df: pd.DataFrame) -> None:
     """Import rapide d'un DataFrame avec COPY (les colonnes doivent porter les noms de la table)."""
     colonnes = ", ".join(df.columns)
-    lignes = df.astype(object).where(df.notna(), None).itertuples(index=False, name=None)
+    lignes = ((Jsonb(v) if isinstance(v, (dict, list)) else v for v in ligne)
+              for ligne in df.astype(object).where(df.notna(), None).itertuples(index=False, name=None))
     with conn.connection.cursor() as cur:
         with cur.copy(f"COPY {table} ({colonnes}) FROM STDIN") as copie:
             for ligne in lignes:
@@ -53,6 +56,43 @@ def copier(conn, table: str, df: pd.DataFrame) -> None:
 
 def _lire(nom: str) -> pd.DataFrame:
     return pd.read_parquet(config.PROCESSED / f"{nom}.parquet")
+
+
+def _valeur(v):
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return None
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    return round(float(v), 4)
+
+
+def explications(scores: pd.DataFrame, nb_contributions: int = 8) -> pd.Series:
+    """Explication de chaque opération en alerte : les variables qui ont le plus poussé le score (SHAP)
+    et la comparaison aux habitudes du client. Calculée une fois ici, puis lue par l'API."""
+    import shap
+    from fraudsense.models import entrainement as E
+    from fraudsense.models.libelles import CONTEXTE, LIBELLES
+
+    artefact = joblib.load(config.MODELS / "modele_lightgbm.joblib")
+    df = E.preparer(_lire("variables_temporelles"), _lire("variables_graphe"))
+    cibles = set(scores.loc[scores["niveau"] != "Normale", "operation_id"])
+    sel = df[df["operation_id"].isin(cibles)].reset_index(drop=True)
+    variables = artefact["variables"]
+    x = E.matrice(sel, variables)
+    valeurs = shap.TreeExplainer(artefact["modele"]).shap_values(x)
+    valeurs = valeurs[1] if isinstance(valeurs, list) else valeurs
+    sortie = {}
+    for i, op in enumerate(sel["operation_id"]):
+        ordre = np.argsort(-np.abs(valeurs[i]))[:nb_contributions]
+        sortie[op] = {
+            "contributions": [{"variable": variables[j], "libelle": LIBELLES.get(variables[j], variables[j]),
+                               "valeur": _valeur(x[i, j]), "contribution": round(float(valeurs[i, j]), 4)}
+                              for j in ordre],
+            "contexte": {v: _valeur(sel.at[i, v]) for v in CONTEXTE},
+        }
+    return pd.Series(sortie, dtype=object)
 
 
 def charger(reinitialiser: bool = False) -> dict:
@@ -112,8 +152,10 @@ def charger(reinitialiser: bool = False) -> dict:
             "variables": modele_cfg["variables"], "fichier": "models/modele_lightgbm.joblib",
             "entraine_le": datetime.now(), "actif": True,
         }])
+        expl = explications(scores)
         copier(conn, "predictions", scores[["operation_id", "score", "niveau", "motifs"]]
-               .assign(modele_version="v1", motifs=lambda d: d["motifs"].replace("", None)))
+               .assign(modele_version="v1", motifs=lambda d: d["motifs"].replace("", None),
+                       explication=lambda d: d["operation_id"].map(expl)))
 
         # 4. Application : utilisateurs de démonstration ------------------------------------------
         conn.execute(S.Utilisateur.__table__.insert(), [

@@ -96,6 +96,7 @@ class Operation(Base):
     __table_args__ = (
         Index("ix_operations_compte_horodatage", "compte_id", "horodatage"),
         Index("ix_operations_horodatage", "horodatage"),
+        Index("ix_operations_partenaire", "compte_partenaire"),
     )
 
 
@@ -147,6 +148,8 @@ class Prediction(Base):
     score: Mapped[float] = mapped_column(Float)
     niveau: Mapped[str] = mapped_column(String(14), index=True)
     motifs: Mapped[str | None] = mapped_column(String(40))
+    # Pour les opérations en alerte : contributions SHAP et comparaison aux habitudes du client
+    explication: Mapped[dict | None] = mapped_column(JSONB)
     calculee_le: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 class Alerte(Base):

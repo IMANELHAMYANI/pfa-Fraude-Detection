@@ -1,0 +1,249 @@
+"""Administration : utilisateurs, journal d'activité, modèle, règles et seuils, importations."""
+import io
+from datetime import datetime
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session
+
+from fraudsense.api.dependances import base, json_ok, lignes, page
+from fraudsense.api.securite import ADMIN, vue_utilisateur
+from fraudsense.api.services.commun import TYPES_OPERATION
+from fraudsense.api.services.journal import journaliser
+from fraudsense.db import schema as S
+from fraudsense.db.securite import hacher
+
+routeur = APIRouter(prefix="/api/admin", tags=["Administration"])
+ROLES_BASE = {"admin": "ADMIN", "analyste": "ANALYSTE", "responsable": "RESPONSABLE"}
+
+
+# --- Utilisateurs ----------------------------------------------------------------------------------
+
+class NouvelUtilisateur(BaseModel):
+    nom: str = Field(min_length=2, max_length=80)
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    role: Literal["admin", "analyste", "responsable"]
+    agence: str | None = None
+    motDePasse: str = Field(min_length=8)
+
+
+class MajUtilisateur(BaseModel):
+    nom: str | None = None
+    role: Literal["admin", "analyste", "responsable"] | None = None
+    agence: str | None = None
+    actif: bool | None = None
+    motDePasse: str | None = Field(None, min_length=8)
+
+
+def _verifier_agence(db: Session, role: str, agence: str | None):
+    if role == "responsable" and (not agence or not db.get(S.Agence, agence)):
+        raise HTTPException(422, "Un responsable d'agence doit être rattaché à une agence existante")
+
+
+@routeur.get("/utilisateurs")
+def utilisateurs(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    return [vue_utilisateur(x) for x in db.query(S.Utilisateur).order_by(S.Utilisateur.utilisateur_id)]
+
+
+@routeur.post("/utilisateurs", status_code=201)
+def creer_utilisateur(corps: NouvelUtilisateur, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    if db.query(S.Utilisateur).filter(func.lower(S.Utilisateur.email) == corps.email.lower()).first():
+        raise HTTPException(409, "Un utilisateur utilise déjà cet e-mail")
+    _verifier_agence(db, corps.role, corps.agence)
+    x = S.Utilisateur(nom=corps.nom, email=corps.email, role=ROLES_BASE[corps.role],
+                      agence_id=corps.agence if corps.role == "responsable" else None,
+                      mot_de_passe_hash=hacher(corps.motDePasse), actif=True)
+    db.add(x)
+    db.flush()
+    journaliser(db, u.utilisateur_id, "CREATION_UTILISATEUR", corps.email, {"role": corps.role})
+    db.commit()
+    return vue_utilisateur(x)
+
+
+@routeur.patch("/utilisateurs/{uid}")
+def modifier_utilisateur(uid: int, corps: MajUtilisateur, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    x = db.get(S.Utilisateur, uid)
+    if not x:
+        raise HTTPException(404, "Utilisateur introuvable")
+    if uid == u.utilisateur_id and (corps.actif is False or (corps.role and corps.role != "admin")):
+        raise HTTPException(422, "Un administrateur ne peut pas se désactiver ni retirer son propre rôle")
+    role = corps.role or {v: k for k, v in ROLES_BASE.items()}[x.role]
+    _verifier_agence(db, role, corps.agence if corps.agence is not None else x.agence_id)
+    if corps.nom:
+        x.nom = corps.nom
+    if corps.role:
+        x.role = ROLES_BASE[corps.role]
+    if corps.agence is not None or corps.role:
+        x.agence_id = (corps.agence if corps.agence is not None else x.agence_id) if role == "responsable" else None
+    if corps.actif is not None:
+        x.actif = corps.actif
+    if corps.motDePasse:
+        x.mot_de_passe_hash = hacher(corps.motDePasse)
+    journaliser(db, u.utilisateur_id, "MODIFICATION_UTILISATEUR", x.email,
+                corps.model_dump(exclude_none=True, exclude={"motDePasse"}) | ({"motDePasse": "modifié"} if corps.motDePasse else {}))
+    db.commit()
+    return vue_utilisateur(x)
+
+
+# --- Journal d'activité ------------------------------------------------------------------------------
+
+@routeur.get("/journaux")
+def journaux(action: str | None = None, utilisateur: int | None = None,
+             numero: int = Query(1, alias="page", ge=1), taille: int = Query(50, ge=1, le=500),
+             u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    conditions, p = ["1=1"], {}
+    if action:
+        conditions.append("j.action = :action")
+        p["action"] = action
+    if utilisateur:
+        conditions.append("j.utilisateur_id = :uid")
+        p["uid"] = utilisateur
+    where = "WHERE " + " AND ".join(conditions)
+    total = db.execute(text(f"SELECT count(*) FROM journaux j {where}"), p).scalar()
+    items = lignes(db.execute(text(f"""
+        SELECT j.journal_id AS id, j.horodatage AS date, j.action, j.ressource, j.details, j.adresse_ip AS ip,
+               u.nom AS utilisateur, u.role
+        FROM journaux j LEFT JOIN utilisateurs u USING (utilisateur_id) {where}
+        ORDER BY j.horodatage DESC, j.journal_id DESC LIMIT :l OFFSET :d"""), p | {"l": taille, "d": (numero - 1) * taille}))
+    return page(total, numero, taille, items)
+
+
+# --- Modèle, règles et seuils -----------------------------------------------------------------------------
+
+@routeur.get("/modele")
+def modele(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    versions = lignes(db.execute(text("SELECT * FROM modeles ORDER BY entraine_le DESC")))
+    seuils = db.get(S.Parametre, "seuils_moteur")
+    regles = lignes(db.execute(text("SELECT code, famille, libelle, active FROM regles ORDER BY code")))
+    repartition = {r[0]: r[1] for r in db.execute(text("SELECT niveau, count(*) FROM predictions GROUP BY 1"))}
+    return json_ok({"versions": versions, "seuils": seuils.valeur if seuils else None, "regles": regles,
+                    "predictionsParNiveau": repartition})
+
+
+class MajRegle(BaseModel):
+    active: bool
+
+
+@routeur.patch("/regles/{code}")
+def activer_regle(code: str, corps: MajRegle, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    r = db.get(S.Regle, code)
+    if not r:
+        raise HTTPException(404, "Règle introuvable")
+    r.active = corps.active
+    journaliser(db, u.utilisateur_id, "MODIFICATION_REGLE", code, {"active": corps.active})
+    db.commit()
+    return {"code": code, "active": r.active}
+
+
+class Seuils(BaseModel):
+    alerte: float = Field(ge=0, le=1)
+    urgent: float = Field(ge=0, le=1)
+    investigation: float = Field(ge=0, le=1)
+    nb_regles_s: int = Field(ge=1, le=5)
+    confirmation: float = Field(ge=0, le=1)
+
+
+def _simuler(db: Session, s: Seuils, actives: set[str]) -> dict:
+    """Recalcule le niveau de chaque opération déjà scorée avec d'autres seuils ou d'autres règles actives
+    (même logique que ``fraudsense.scoring.alertes.classer``), sans rien modifier en base."""
+    r = db.execute(text("SELECT p.score, p.motifs, p.niveau, o.sens FROM predictions p JOIN operations o USING (operation_id)"))
+    d = pd.DataFrame(r.fetchall(), columns=["score", "motifs", "niveau", "sens"])
+    codes = d["motifs"].fillna("").str.split(",")
+    famille = lambda f: codes.apply(lambda cs: sum(1 for c in cs if c.startswith(f) and c in actives))
+    nb_u, nb_s, nb_i = famille("U"), famille("S"), famille("I")
+    debit, modele = d["sens"].eq("DEBIT"), d["score"] >= s.alerte
+    relais = ((nb_i > 0) & (d["score"] >= s.investigation)) | (modele & ~debit)
+    urgente = debit & ~relais & ((modele & (nb_u > 0)) | (d["score"] >= s.urgent))
+    suspecte = ~urgente & ~relais & (modele | ((nb_s >= s.nb_regles_s) & (d["score"] >= s.confirmation)))
+    niveau = np.select([relais, urgente, suspecte], ["Investigation", "Urgente", "Suspecte"], "Normale")
+    return {"actuel": d["niveau"].value_counts().to_dict(), "simule": pd.Series(niveau).value_counts().to_dict()}
+
+
+class Simulation(Seuils):
+    regles: list[str] | None = None      # règles actives à tester ; par défaut celles actives en base
+
+
+@routeur.post("/detection/simulation")
+def simulation(corps: Simulation, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """« Et si ? » : combien d'opérations passeraient à chaque niveau avec ces seuils et ces règles actives."""
+    actives = set(corps.regles) if corps.regles is not None else {r.code for r in db.query(S.Regle).filter_by(active=True)}
+    return _simuler(db, corps, actives)
+
+
+@routeur.put("/parametres/seuils")
+def enregistrer_seuils(corps: Seuils, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """Enregistre de nouveaux seuils : ils s'appliqueront à la prochaine exécution du moteur de détection."""
+    p = db.get(S.Parametre, "seuils_moteur")
+    avant = p.valeur
+    p.valeur, p.modifie_le, p.modifie_par = corps.model_dump(), datetime.now(), u.utilisateur_id
+    journaliser(db, u.utilisateur_id, "MODIFICATION_SEUILS", "seuils_moteur", {"avant": avant, "apres": p.valeur})
+    db.commit()
+    return p.valeur
+
+
+# --- Importations ----------------------------------------------------------------------------------------
+
+COLONNES_REQUISES = ["compte", "horodatage", "type_operation", "montant"]
+
+
+@routeur.get("/importations")
+def importations(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    return lignes(db.execute(text("""
+        SELECT i.importation_id AS id, i.nom_fichier AS fichier, i.importee_le AS date, i.nb_lignes AS lignes,
+               i.nb_acceptees AS acceptees, i.nb_rejetees AS rejetees, i.statut, i.rapport, u.nom AS utilisateur
+        FROM importations_transactions i LEFT JOIN utilisateurs u USING (utilisateur_id)
+        ORDER BY i.importee_le DESC""")))
+
+
+@routeur.post("/importations/verifier")
+async def verifier_import(fichier: UploadFile = File(...), u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """Contrôle qualité d'un fichier CSV d'opérations : format, colonnes, types, montants, dates, comptes connus,
+    doublons. Le résultat est enregistré comme une importation (statut VERIFIEE ou REJETEE)."""
+    erreurs, avertissements, nb, rejetees = [], [], 0, 0
+    if not fichier.filename.lower().endswith(".csv"):
+        erreurs.append("Format incompatible : seuls les fichiers CSV sont acceptés.")
+    else:
+        try:
+            df = pd.read_csv(io.BytesIO(await fichier.read()), sep=None, engine="python", nrows=200_000)
+        except Exception as e:  # fichier illisible
+            df = None
+            erreurs.append(f"Fichier illisible : {e}")
+        if df is not None:
+            nb = len(df)
+            manquantes = [c for c in COLONNES_REQUISES if c not in df.columns]
+            if manquantes:
+                erreurs.append("Colonnes manquantes : " + ", ".join(manquantes))
+            else:
+                montant = pd.to_numeric(df["montant"], errors="coerce")
+                date = pd.to_datetime(df["horodatage"], errors="coerce")
+                numeros = {n for (n,) in db.execute(text("SELECT numero FROM comptes"))}
+                problemes = {
+                    "montant absent, non numérique ou négatif": montant.isna() | (montant <= 0),
+                    "date illisible": date.isna(),
+                    "type d'opération inconnu": ~df["type_operation"].isin(TYPES_OPERATION),
+                    "compte inconnu": ~df["compte"].astype(str).str.upper().isin(numeros),
+                }
+                invalide = pd.Series(False, index=df.index)
+                for libelle, masque in problemes.items():
+                    if masque.any():
+                        avertissements.append(f"{int(masque.sum())} ligne(s) : {libelle}")
+                    invalide |= masque
+                if (doublons := df.duplicated()).any():
+                    avertissements.append(f"{int(doublons.sum())} doublon(s)")
+                    invalide |= doublons
+                rejetees = int(invalide.sum())
+                if rejetees == nb:
+                    erreurs.append("Aucune ligne valide.")
+    statut = "REJETEE" if erreurs else "VERIFIEE"
+    rapport = {"erreurs": erreurs, "avertissements": avertissements, "colonnesRequises": COLONNES_REQUISES}
+    db.add(S.ImportationTransaction(utilisateur_id=u.utilisateur_id, nom_fichier=fichier.filename, nb_lignes=nb,
+                                    nb_acceptees=nb - rejetees if not erreurs else 0,
+                                    nb_rejetees=rejetees if not erreurs else nb, statut=statut, rapport=rapport))
+    journaliser(db, u.utilisateur_id, "VERIFICATION_IMPORT", fichier.filename, {"statut": statut})
+    db.commit()
+    return {"valide": not erreurs, "statut": statut, "lignes": nb, "acceptees": nb - rejetees if not erreurs else 0,
+            "rejetees": rejetees if not erreurs else nb, **rapport}
