@@ -10,8 +10,10 @@ s.elidrissi@fraudsense.demo (analyste), s.bennani@fraudsense.demo (responsable d
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from fraudsense.api.routes import (admin, alertes, assistant, auth, comptes, notifications, referentiel,
+from fraudsense.api.routes import (admin, alertes, assistant, auth, comptes, notifications, public, referentiel,
                                    tableau_de_bord, transactions)
+from fraudsense.db import schema as S
+from fraudsense.db.connexion import moteur
 
 app = FastAPI(
     title="FraudSense API", version="2.0.0",
@@ -21,5 +23,10 @@ app = FastAPI(
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 
-for module in (auth, referentiel, tableau_de_bord, transactions, alertes, comptes, notifications, assistant, admin):
+for module in (auth, referentiel, tableau_de_bord, transactions, alertes, comptes, notifications, assistant, admin,
+               public):
     app.include_router(module.routeur)
+
+
+# Crée les tables ajoutées depuis le chargement de la base (ex. ``envois_messages``) sans toucher aux données
+S.Base.metadata.create_all(moteur(), checkfirst=True)

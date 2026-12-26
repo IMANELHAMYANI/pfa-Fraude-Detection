@@ -247,3 +247,71 @@ async def verifier_import(fichier: UploadFile = File(...), u: S.Utilisateur = De
     db.commit()
     return {"valide": not erreurs, "statut": statut, "lignes": nb, "acceptees": nb - rejetees if not erreurs else 0,
             "rejetees": rejetees if not erreurs else nb, **rapport}
+
+
+# --- SMS réels (notifications aux clients) ---------------------------------------------------------------
+from fraudsense.api.services.canaux import canal_sms, configuration as config_sms, texte_gsm  # noqa: E402
+from fraudsense.api.services.commun import compte_id as lire_compte  # noqa: E402
+from fraudsense.api.services.service_notification import CLE_COMPTE_DEMO, ServiceNotification  # noqa: E402
+
+
+@routeur.get("/sms")
+def etat_sms(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """État des SMS réels : configuration (sans jamais renvoyer la clé), compte de démonstration, derniers envois."""
+    c, service = config_sms(), ServiceNotification(db)
+    demo = service.compte_demo()
+    titulaire = db.execute(text("SELECT cl.nom_affiche FROM comptes c JOIN clients cl ON cl.client_id = c.titulaire_id "
+                                "WHERE c.numero = :n"), {"n": demo}).scalar() if demo else None
+    suggestions = lignes(db.execute(text("""
+        SELECT a.alerte_id AS alerte, a.niveau, c.numero AS compte, cl.nom_affiche AS titulaire, a.montant_total AS montant
+        FROM alertes a JOIN comptes c USING (compte_id) JOIN clients cl ON cl.client_id = c.titulaire_id
+        WHERE a.statut = 'NOUVELLE' AND a.niveau IN ('Suspecte', 'Urgente')
+        ORDER BY (a.niveau = 'Suspecte') DESC, a.debut DESC LIMIT 4""")))
+    envois = lignes(db.execute(text("""
+        SELECT e.envoye_le AS date, n.alerte_id AS alerte, e.fournisseur, e.destinataire, e.statut, e.erreur, e.texte,
+               u.nom AS par
+        FROM envois_messages e LEFT JOIN notifications n USING (notification_id)
+        LEFT JOIN utilisateurs u ON u.utilisateur_id = e.envoye_par ORDER BY e.envoye_le DESC LIMIT 15""")))
+    return {"infobip": c["infobip"], "numeroConfigure": bool(c["numero"]), "numeroMasque": c["numeroMasque"],
+            "expediteur": c["expediteur"], "urlPublique": c["urlPublique"], "maxParJour": c["maxParJour"],
+            "envoyesAujourdhui": service.envois_du_jour(), "compteDemo": demo, "titulaireDemo": titulaire,
+            "suggestions": suggestions, "envois": envois}
+
+
+class CompteDemo(BaseModel):
+    compte: str | None = Field(None, max_length=12)
+
+
+@routeur.put("/sms/compte-demo")
+def choisir_compte_demo(corps: CompteDemo, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    numero = None
+    if corps.compte:
+        cid = lire_compte(corps.compte)
+        if cid is None or not db.get(S.Compte, cid):
+            raise HTTPException(404, "Compte introuvable")
+        numero = f"MA{cid:08d}"
+    p = db.get(S.Parametre, CLE_COMPTE_DEMO) or S.Parametre(cle=CLE_COMPTE_DEMO)
+    p.valeur, p.modifie_le, p.modifie_par = {"compte": numero}, datetime.now(), u.utilisateur_id
+    db.merge(p)
+    journaliser(db, u.utilisateur_id, "COMPTE_DEMO_SMS", numero)
+    db.commit()
+    return {"compteDemo": numero}
+
+
+@routeur.post("/sms/test")
+def sms_test(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """Envoie un SMS de test au numéro configuré, pour vérifier la chaîne avant une démonstration."""
+    c, service = config_sms(), ServiceNotification(db)
+    if not c["infobip"] or not c["numero"]:
+        raise HTTPException(409, "SMS réels non configurés : ajoutez INFOBIP_API_KEY, INFOBIP_BASE_URL et "
+                                 "SMS_NUMERO_DEMO dans le fichier .env, puis relancez l'API.")
+    if service.envois_du_jour() >= c["maxParJour"]:
+        raise HTTPException(429, f"Limite de {c['maxParJour']} SMS réels par jour atteinte.")
+    texte = texte_gsm("FraudSense : message de test. Les SMS réels fonctionnent.")
+    r = canal_sms(c).envoyer(c["numero"], texte)
+    db.add(S.EnvoiMessage(canal="SMS", fournisseur=r.fournisseur, destinataire=c["numeroMasque"], texte=texte,
+                          statut=r.statut, reference=r.reference, erreur=r.erreur, envoye_le=datetime.now(),
+                          envoye_par=u.utilisateur_id))
+    journaliser(db, u.utilisateur_id, "SMS_TEST", None, {"statut": r.statut, "erreur": r.erreur})
+    db.commit()
+    return {"statut": r.statut, "erreur": r.erreur, "destinataire": c["numeroMasque"]}

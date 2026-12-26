@@ -5,6 +5,8 @@ Les tests qui modifient la base (traitement d'une alerte, création d'utilisateu
 touchent : on peut les relancer autant de fois que l'on veut.
 """
 import io
+import json
+import re
 import uuid
 
 import pytest
@@ -192,3 +194,145 @@ def test_deconnexion_revoque_le_jeton():
     assert client.post("/api/auth/deconnexion", headers=h).status_code == 200
     assert client.get("/api/auth/moi", headers=h).status_code == 401      # le même jeton est refusé
     assert client.get("/api/auth/moi", headers=jeton("s.elidrissi@fraudsense.demo")).status_code == 200
+
+
+# --- Assistant LLM (Groq) : testé sans Internet, avec un faux LLM qui appelle des outils ----------------------
+def _faux_llm(script):
+    """Renvoie une fonction qui remplace l'appel HTTP à Groq : chaque appel consomme une réponse du script."""
+    reponses = iter(script)
+
+    def appeler(self, messages):
+        etape = next(reponses)
+        if isinstance(etape, str):
+            return {"choices": [{"message": {"role": "assistant", "content": etape}}]}
+        nom, args = etape
+        return {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "x1", "type": "function", "function": {"name": nom, "arguments": json.dumps(args)}}]}}]}
+    return appeler
+
+
+def test_assistant_llm_outils_et_perimetre(monkeypatch):
+    from fraudsense.api.services import assistant_llm as A
+    from fraudsense.db.connexion import session
+    from fraudsense.db import schema as S
+    with session() as db:
+        analyste = db.query(S.Utilisateur).filter_by(email="s.elidrissi@fraudsense.demo").one()
+        resp = db.query(S.Utilisateur).filter_by(email="s.bennani@fraudsense.demo").one()
+        admin = db.query(S.Utilisateur).filter_by(email="y.alaoui@fraudsense.demo").one()
+        cfg = {"actif": True, "cle": "test", "modele": "test"}
+        a = A.AssistantLLM(db, analyste, cfg)
+        for nom, args in [("rechercher_alertes", {"niveaux": ["Urgente"], "statut": "NOUVELLE"}),
+                          ("detail_compte", {"numero": "MA00001598"}), ("operations_compte", {"numero": "MA00001598"}),
+                          ("regles_metier", {}), ("performances_modele", {}), ("classement_agences", {}),
+                          ("indicateurs", {"mois": 6})]:
+            texte, donnees = a.executer(nom, args)
+            assert "erreur" not in json.loads(texte), nom
+        # l'administrateur n'a pas accès aux comptes ; le responsable ne sort pas de son agence
+        assert "non autorisé" in A.AssistantLLM(db, admin, cfg).executer("detail_compte", {"numero": "MA00001598"})[0]
+        autre = db.execute(text("SELECT numero FROM comptes WHERE agence_id <> :a LIMIT 1"), {"a": resp.agence_id}).scalar()
+        assert "erreur" in json.loads(A.AssistantLLM(db, resp, cfg).executer("detail_compte", {"numero": autre})[0])
+
+        # conversation complète : le LLM appelle un outil puis rédige la réponse
+        monkeypatch.setattr(A.AssistantLLM, "_appeler_llm", _faux_llm([
+            ("rechercher_alertes", {"niveaux": ["Urgente"], "ouvertes_seulement": True}), "**Il y a** des alertes."]))
+        conv = S.Conversation(utilisateur_id=analyste.utilisateur_id, titre="test LLM")
+        db.add(conv); db.flush()
+        m = a.repondre(conv, "Combien d'alertes urgentes ouvertes ?")
+        assert m.contenu == "Il y a des alertes." and m.donnees["mode"] == "llm"
+        assert m.donnees["outils"][0]["outil"] == "rechercher_alertes" and m.donnees["type"] == "alertes"
+        db.rollback()
+
+
+def test_assistant_bascule_sur_les_regles_si_groq_echoue(monkeypatch):
+    from fraudsense.api.services import assistant_llm as A
+    from fraudsense.db.connexion import session
+    from fraudsense.db import schema as S
+
+    def panne(self, messages):
+        raise A.httpx.ConnectError("hors ligne")
+    monkeypatch.setattr(A.AssistantLLM, "_appeler_llm", panne)
+    with session() as db:
+        u = db.query(S.Utilisateur).filter_by(email="s.elidrissi@fraudsense.demo").one()
+        conv = S.Conversation(utilisateur_id=u.utilisateur_id, titre="test panne")
+        db.add(conv); db.flush()
+        m = A.AssistantLLM(db, u, {"actif": True, "cle": "x", "modele": "m"}).repondre(conv, "Quelles sont les règles ?")
+        assert m.donnees["mode"] == "regles" and "injoignable" in m.donnees["erreurLLM"]
+        db.rollback()
+
+
+# --- SMS réels : Infobip remplacé par une fausse réponse, données remises en état à la fin ----------------
+def test_sms_numero_et_lien_signe():
+    from fraudsense.api.services.canaux import normaliser_numero, texte_gsm
+    from fraudsense.api.services.liens_client import creer_jeton, lire_jeton
+    assert normaliser_numero("06 12 34 56 78") == "212612345678"
+    assert normaliser_numero("+212 6-12-34-56-78") == "212612345678"
+    assert normaliser_numero("abc") is None
+    j = creer_jeton(42)
+    assert lire_jeton(j) == 42 and lire_jeton("43" + j[2:]) is None and lire_jeton("n'importe quoi") is None
+    assert texte_gsm("bloquée à 3 h, êtes-vous là ? Opération reçue") == "bloquée à 3 h, etes-vous là ? Opération recue"
+
+
+def test_sms_reel_compte_demo_et_reponse_du_client(monkeypatch):
+    from fraudsense.api.services import canaux
+    envoyes = []
+
+    class FausseReponse:
+        status_code, text = 200, ""
+        def json(self):
+            return {"messages": [{"messageId": "faux-123", "status": {"groupName": "PENDING"}}]}
+
+    def faux_post(url, json=None, headers=None, timeout=None):
+        envoyes.append({"url": url, "corps": json, "auth": headers["Authorization"]})
+        return FausseReponse()
+    monkeypatch.setattr(canaux.httpx, "post", faux_post)
+    for k, v in {"INFOBIP_API_KEY": "cle-test", "INFOBIP_BASE_URL": "test.api.infobip.com",
+                 "SMS_NUMERO_DEMO": "0612345678", "APP_URL_PUBLIQUE": "http://192.168.1.20:5173"}.items():
+        monkeypatch.setenv(k, v)
+
+    with moteur().connect() as c:
+        alerte, compte, statut = c.execute(text(
+            "SELECT a.alerte_id, c.numero, a.statut FROM alertes a JOIN comptes c USING (compte_id) "
+            "WHERE a.niveau = 'Suspecte' AND a.statut = 'NOUVELLE' ORDER BY a.alerte_id LIMIT 1")).one()
+        autre = c.execute(text("SELECT a.alerte_id FROM alertes a JOIN comptes c USING (compte_id) WHERE a.niveau = "
+                               "'Suspecte' AND a.statut = 'NOUVELLE' AND c.numero <> :n LIMIT 1"), {"n": compte}).scalar()
+        avant = c.execute(text("SELECT valeur FROM parametres WHERE cle = 'sms_demo'")).scalar()
+    adm, ana = jeton("y.alaoui@fraudsense.demo"), jeton("s.elidrissi@fraudsense.demo")
+    max_notif = None
+    try:
+        with moteur().connect() as c:
+            max_notif = c.execute(text("SELECT COALESCE(max(notification_id), 0) FROM notifications")).scalar()
+        assert client.put("/api/admin/sms/compte-demo", headers=adm, json={"compte": compte}).status_code == 200
+        etat = client.get("/api/admin/sms", headers=adm).json()
+        assert etat["infobip"] and etat["compteDemo"] == compte and "cle-test" not in str(etat)
+
+        r = client.post(f"/api/alertes/{alerte}/notifier-client", headers=ana).json()
+        assert r["statut"] == "ACCEPTE" and r["fournisseur"] == "INFOBIP"
+        corps = envoyes[-1]["corps"]["messages"][0]
+        assert corps["destinations"][0]["to"] == "212612345678" and envoyes[-1]["auth"] == "App cle-test"
+        lien = re.search(r"/#/r/(\S+)", corps["text"]).group(1)
+        assert len(corps["text"]) <= 160
+
+        # une alerte d'un autre compte : rien ne part vraiment
+        assert client.post(f"/api/alertes/{autre}/notifier-client", headers=ana).json()["statut"] == "SIMULE"
+        assert len(envoyes) == 1
+
+        # le client ouvre le lien et conteste
+        assert client.get("/api/public/reponse/1.faux").status_code == 404
+        vue = client.get(f"/api/public/reponse/{lien}").json()
+        assert vue["reponse"] is None and "score" not in vue
+        assert client.post(f"/api/public/reponse/{lien}", json={"reponse": "CONTESTE"}).json()["statutAlerte"] == "EN_COURS"
+        assert client.post(f"/api/public/reponse/{lien}", json={"reponse": "CONFIRME"}).status_code == 409
+        dossier = client.get(f"/api/alertes/{alerte}", headers=ana).json()
+        assert any(n["reponse"] == "CONTESTE" and n["envois"] for n in dossier["notifications"])
+    finally:   # remise en état des données de démonstration
+        with moteur().begin() as c:
+            c.execute(text("DELETE FROM envois_messages WHERE notification_id > :m"), {"m": max_notif or 0})
+            c.execute(text("DELETE FROM historique_alertes WHERE alerte_id IN (:a, :b) AND origine = 'CLIENT'"),
+                      {"a": alerte, "b": autre})
+            c.execute(text("DELETE FROM notifications WHERE notification_id > :m"), {"m": max_notif or 0})
+            c.execute(text("UPDATE alertes SET statut = :s, traitee_le = NULL WHERE alerte_id = :a"), {"s": statut, "a": alerte})
+            if avant is None:
+                c.execute(text("DELETE FROM parametres WHERE cle = 'sms_demo'"))
+            else:
+                c.execute(text("UPDATE parametres SET valeur = CAST(:v AS jsonb) WHERE cle = 'sms_demo'"),
+                          {"v": json.dumps(avant)})

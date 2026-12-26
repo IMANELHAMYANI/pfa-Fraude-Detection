@@ -3,6 +3,7 @@ import { ShieldX } from 'lucide-react'
 import { useAuth } from './context/AuthContext'
 import Layout from './components/Layout'
 import Login from './views/Login'
+import ReponseClient from './views/ReponseClient'
 
 import AlerteListe from './views/commun/AlerteListe'
 import AlerteDossier from './views/commun/AlerteDossier'
@@ -21,6 +22,7 @@ import { Roles, Agences } from './views/admin/Referentiel'
 import Importations from './views/admin/Importations'
 import Detection from './views/admin/Detection'
 import Journaux from './views/admin/Journaux'
+import SmsClients from './views/admin/SmsClients'
 
 import TableauDeBordResponsable from './views/responsable/TableauDeBord'
 
@@ -57,6 +59,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/r/:jeton" element={<ReponseClient />} />
       <Route path="/" element={<Accueil />} />
 
       <Route path="/analyste" element={<RequireRole role="analyste"><Layout /></RequireRole>}>
@@ -79,6 +82,7 @@ export default function App() {
         <Route path="importations" element={<Importations />} />
         <Route path="detection" element={<Detection />} />
         <Route path="journaux" element={<Journaux />} />
+        <Route path="sms" element={<SmsClients />} />
         <Route path="assistant" element={<Assistant base="/admin" />} />
       </Route>
 

@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, ArrowLeftRight, BellRing, Network, Activity, Bot, Send, Users, ShieldCheck, Building2,
   Upload, Cpu, ScrollText, LogOut, ShieldCheck as Shield, UserCog, Building, ScanSearch, ChevronDown, Clock, CalendarDays,
+  MessageSquare,
 } from 'lucide-react'
 import GlobalSearch from './GlobalSearch'
 import NotificationBell from './NotificationBell'
@@ -36,6 +37,7 @@ export const NAV = {
     { section: 'Données et IA' },
     { to: '/admin/importations', label: 'Importations', icon: Upload },
     { to: '/admin/detection', label: 'Modèle, règles et seuils', icon: Cpu },
+    { to: '/admin/sms', label: 'SMS aux clients', icon: MessageSquare },
     { section: 'Système' },
     { to: '/admin/journaux', label: "Journal d'activité", icon: ScrollText },
     { to: '/admin/assistant', label: 'Assistant IA', icon: Bot },

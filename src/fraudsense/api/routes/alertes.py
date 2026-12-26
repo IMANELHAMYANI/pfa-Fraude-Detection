@@ -94,9 +94,34 @@ def dossier(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE_OU_RESPONSABLE),
         SELECT notification_id AS id, type, canal, message, envoyee_le AS "envoyeeLe", reponse,
                repondue_le AS "reponduLe"
         FROM notifications WHERE alerte_id = :a ORDER BY envoyee_le"""), {"a": alerte_id}))
+    envois = lignes(db.execute(text("""
+        SELECT e.notification_id AS notification, e.fournisseur, e.destinataire, e.statut, e.erreur,
+               e.envoye_le AS "envoyeLe"
+        FROM envois_messages e JOIN notifications n USING (notification_id)
+        WHERE n.alerte_id = :a ORDER BY e.envoye_le"""), {"a": alerte_id}))
+    for n in v["notifications"]:
+        n["envois"] = [e for e in envois if e["notification"] == n["id"]]
+    service = ServiceNotification(db)
+    possible, raison = service.sms_reel_possible(db.get(S.Alerte, alerte_id))
+    v["sms"] = {"reelPossible": possible, "raison": raison, "compteDemo": service.compte_demo()}
     v["statutLibelle"] = STATUTS[v["statut"]]
     v["lectureSeule"] = u.role != "ANALYSTE"
     return v
+
+
+@routeur.post("/{alerte_id}/notifier-client")
+def notifier_client(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE), db: Session = Depends(base)):
+    """Envoie (ou renvoie) au titulaire le SMS de l'alerte. Vrai SMS pour le compte de démonstration seulement."""
+    a = _alerte(db, u, alerte_id)
+    try:
+        n, e = ServiceNotification(db).notifier_client(a, u.utilisateur_id)
+    except ValueError as err:
+        raise HTTPException(409, str(err))
+    journaliser(db, u.utilisateur_id, "ENVOI_SMS_CLIENT", alerte_id,
+                {"statut": e.statut, "fournisseur": e.fournisseur, "erreur": e.erreur})
+    db.commit()
+    return {"notification": n.notification_id, "statut": e.statut, "fournisseur": e.fournisseur,
+            "destinataire": e.destinataire, "erreur": e.erreur, "texte": e.texte}
 
 
 class Traitement(BaseModel):

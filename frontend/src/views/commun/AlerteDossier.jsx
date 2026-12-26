@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Network, Activity, Play, ShieldCheck, ShieldX, MessageSquarePlus, Smartphone, Lock, ChevronDown, ChevronRight } from 'lucide-react'
+import { Network, Activity, Play, ShieldCheck, ShieldX, MessageSquarePlus, Smartphone, Lock, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, CircleDashed } from 'lucide-react'
 import { PageHeader, Card, NiveauBadge, StatutBadge, Motifs, Loading, ErrorBox, Modal, useToast, Badge } from '../../components/ui'
 import { ScoreJauge, ExplicationShap, ContexteTemporel, ReglesDeclenchees } from '../../components/Explication'
 import { useApi } from '../../api/hooks'
@@ -49,6 +49,17 @@ export default function AlerteDossier({ base }) {
   const [enCours, setEnCours] = useState(false)
   const [erreur, setErreur] = useState(null)
   const [toast, notifier] = useToast()
+  const [envoiSms, setEnvoiSms] = useState(false)
+
+  // Un vrai SMS « Est-ce bien vous ? » attend la réponse du client : on rafraîchit le dossier toutes les 5 s
+  // pour voir la réponse arriver en direct pendant la démonstration.
+  const attendReponse = a?.notifications?.some((n) => n.type === 'DEMANDE_CONFIRMATION' && !n.reponse
+    && n.envois?.some((e) => e.statut === 'ACCEPTE'))
+  useEffect(() => {
+    if (!attendReponse) return
+    const t = setInterval(reload, 5000)
+    return () => clearInterval(t)
+  }, [attendReponse, reload])
 
   if (error) return <ErrorBox error={error} onRetry={reload} />
   if (!a) return <Loading />
@@ -62,6 +73,14 @@ export default function AlerteDossier({ base }) {
       notifier(statut ? `Dossier : ${STATUTS[statut]}` : 'Commentaire ajouté')
       setAction(null); setCommentaire('')
     } catch (e) { setErreur(e.message) } finally { setEnCours(false) }
+  }
+  const envoyerSms = async () => {
+    setEnvoiSms(true)
+    try {
+      const r = await api(`/api/alertes/${id}/notifier-client`, { method: 'POST' })
+      notifier(r.statut === 'ACCEPTE' ? `SMS envoyé au ${r.destinataire}` : r.statut === 'SIMULE' ? 'SMS simulé (compte hors démonstration)' : `Échec de l'envoi : ${r.erreur}`)
+      reload()
+    } catch (e) { notifier(e.message) } finally { setEnvoiSms(false) }
   }
   const reponseClient = async (n, reponse) => {
     try {
@@ -148,6 +167,17 @@ export default function AlerteDossier({ base }) {
           )}
         </Card>
         <Card title="Notifications au client" subtitle={a.niveau === 'Investigation' ? 'Aucune : le titulaire n\'est pas prévenu pendant une investigation' : 'Messages envoyés au titulaire et ses réponses'}>
+          {analyste && a.niveau !== 'Investigation' && !cloture && !a.notifications.some((n) => n.reponse) && (
+            <div className="sms-bar">
+              <Smartphone size={16} color="var(--primary)" />
+              <span className="small" style={{ flex: 1, minWidth: 180 }}>
+                {a.sms?.reelPossible ? <>Le titulaire recevra un <b>vrai SMS</b> (compte de démonstration).</> : <>SMS simulé. {a.sms?.raison}</>}
+              </span>
+              <button className="btn btn-primary btn-sm" disabled={envoiSms} onClick={envoyerSms}>
+                <Send size={14} />{envoiSms ? 'Envoi…' : a.notifications.some((n) => n.envois?.length) ? 'Renvoyer le SMS au client' : 'Envoyer le SMS au client'}
+              </button>
+            </div>
+          )}
           {a.notifications.length === 0 && <div className="muted small">Aucune notification.</div>}
           {a.notifications.map((n) => (
             <div key={n.id} className="regle" style={{ flexDirection: 'column', gap: 6 }}>
@@ -155,7 +185,16 @@ export default function AlerteDossier({ base }) {
                 <Smartphone size={15} color="var(--text-3)" /><b>{TYPES_NOTIF[n.type]}</b><span className="muted small">· {n.canal} · {fmtDate(n.envoyeeLe)}</span>
               </div>
               <div className="small">« {n.message} »</div>
+              {n.envois?.map((e, i) => (
+                <span key={i} className={`envoi ${e.statut === 'ACCEPTE' ? 'ok' : e.statut === 'ECHEC' ? 'ko' : 'sim'}`}>
+                  {e.statut === 'ACCEPTE' ? <CheckCircle2 size={13} /> : e.statut === 'ECHEC' ? <XCircle size={13} /> : <CircleDashed size={13} />}
+                  {e.statut === 'ACCEPTE' ? `SMS réel envoyé au ${e.destinataire}` : e.statut === 'ECHEC' ? `Échec de l'envoi : ${e.erreur}` : 'Envoi simulé'} · {fmtDate(e.envoyeLe)}
+                </span>
+              ))}
               {n.reponse && <Badge tone={n.reponse === 'CONTESTE' ? 'high' : 'low'}>{REPONSES[n.reponse]} le {fmtDate(n.reponduLe)}</Badge>}
+              {!n.reponse && n.type === 'DEMANDE_CONFIRMATION' && n.envois?.some((e) => e.statut === 'ACCEPTE') && (
+                <Badge tone="mid">En attente de la réponse du client sur son téléphone…</Badge>
+              )}
               {!n.reponse && n.type === 'DEMANDE_CONFIRMATION' && (
                 analyste ? (
                   <div className="dossier-actions">

@@ -9,7 +9,7 @@ Correspondance avec le diagramme de classes :
 | ImportationTransaction | ``importations_transactions`` (les opérations elles-mêmes : ``operations``) |
 | ModeleIA / Prediction | ``modeles`` / ``predictions`` |
 | Alerte / HistoriqueAlerte / AnalyseFraude | ``alertes`` (+ ``alerte_operations``) / ``historique_alertes`` / ``analyses_fraude`` |
-| Notification | ``notifications`` |
+| Notification | ``notifications`` (+ ``envois_messages`` : chaque envoi réel ou simulé par SMS) |
 | Conversation / Message | ``conversations`` / ``messages`` |
 | AssistantConversationnel, GrapheTransactionnel, ServiceNotification | services de l'API, sans table propre |
 
@@ -212,6 +212,22 @@ class Notification(Base):
     envoyee_le: Mapped[datetime] = mapped_column(DateTime)
     reponse: Mapped[str | None] = mapped_column(String(10))              # CONFIRME, CONTESTE
     repondue_le: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class EnvoiMessage(Base):
+    """Un envoi d'une notification par un canal (SMS Infobip, ou simulé) : preuve de l'envoi et de son résultat."""
+    __tablename__ = "envois_messages"
+    envoi_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    notification_id: Mapped[int | None] = mapped_column(ForeignKey("notifications.notification_id"), index=True)
+    canal: Mapped[str] = mapped_column(String(12))                       # SMS
+    fournisseur: Mapped[str] = mapped_column(String(20))                 # INFOBIP, SIMULATION
+    destinataire: Mapped[str] = mapped_column(String(20))                # numéro masqué (+212 6•• ••• •78)
+    texte: Mapped[str] = mapped_column(Text)
+    statut: Mapped[str] = mapped_column(String(12))                      # ACCEPTE, ECHEC, SIMULE
+    reference: Mapped[str | None] = mapped_column(String(80))            # identifiant du message chez le fournisseur
+    erreur: Mapped[str | None] = mapped_column(Text)
+    envoye_le: Mapped[datetime] = mapped_column(DateTime)
+    envoye_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.utilisateur_id"))
 
 
 class Regle(Base):

@@ -66,38 +66,48 @@ class AssistantConversationnel:
         return f" AND {alias}.agence_id = :agence" if self.agence else ""
 
     def _alertes(self, q: str):
-        conditions, params = ["1=1"], {"agence": self.agence}
         niveaux = [n for k, n in (("urgent", "Urgente"), ("suspect", "Suspecte"), ("investig", "Investigation")) if k in q]
+        statut = next((s for k, s in (("nouvel", "NOUVELLE"), ("en cours", "EN_COURS"), ("confirm", "CONFIRMEE"),
+                                       ("rejet", "REJETEE")) if k in q), None)
+        ouvertes = any(k in q for k in ("ouvert", "a traiter", "en attente"))
+        jours = next((j for k, j in (("aujourd", 1), ("semaine", 7), ("mois", 30), ("annee", 365)) if k in q), None)
+        return self.alertes_filtrees(niveaux, statut, ouvertes, jours)
+
+    def alertes_filtrees(self, niveaux: list[str] | None = None, statut: str | None = None, ouvertes: bool = False,
+                         jours: int | None = None, limite: int = 5):
+        """Alertes du périmètre selon des filtres explicites (utilisé aussi par l'assistant LLM)."""
+        conditions, params = ["1=1"], {"agence": self.agence, "limite": max(1, min(int(limite), 20))}
+        niveaux = [n for n in (niveaux or []) if n in ("Urgente", "Suspecte", "Investigation")]
         if niveaux:
             conditions.append("a.niveau = ANY(:niveaux)")
             params["niveaux"] = niveaux
-        statut = next((s for k, s in (("nouvel", "NOUVELLE"), ("en cours", "EN_COURS"), ("confirm", "CONFIRMEE"),
-                                       ("rejet", "REJETEE")) if k in q), None)
-        if statut:
+        if statut in STATUTS:
             conditions.append("a.statut = :statut")
             params["statut"] = statut
-        elif any(k in q for k in ("ouvert", "a traiter", "en attente")):
-            conditions.append("a.statut IN ('NOUVELLE', 'EN_COURS')")
-        jours = next((j for k, j in (("aujourd", 1), ("semaine", 7), ("mois", 30), ("annee", 365)) if k in q), None)
+        else:
+            statut = None
+            if ouvertes:
+                conditions.append("a.statut IN ('NOUVELLE', 'EN_COURS')")
         if jours:
             conditions.append("a.debut >= :depuis")
-            params["depuis"] = self.fin - timedelta(days=jours)
+            params["depuis"] = self.fin - timedelta(days=int(jours))
         where = " AND ".join(conditions) + self._filtre_agence()
         total = self.db.execute(text(f"SELECT count(*), COALESCE(sum(a.montant_total), 0) FROM alertes a "
                                      f"JOIN comptes c USING (compte_id) WHERE {where}"), params).one()
         recentes = lignes(self.db.execute(text(
-            f"SELECT a.alerte_id, a.niveau, a.statut, a.debut, a.montant_total, c.numero AS compte "
-            f"FROM alertes a JOIN comptes c USING (compte_id) WHERE {where} ORDER BY a.debut DESC LIMIT 5"), params))
+            f"SELECT a.alerte_id, a.niveau, a.statut, a.debut, a.montant_total, a.score_max, a.motifs, "
+            f"c.numero AS compte, cl.nom_affiche AS titulaire FROM alertes a JOIN comptes c USING (compte_id) "
+            f"JOIN clients cl ON cl.client_id = c.titulaire_id WHERE {where} ORDER BY a.debut DESC LIMIT :limite"), params))
         precision = (" " + ", ".join(niveaux).lower()) if niveaux else ""
-        statut_txt = f" au statut « {STATUTS[statut]} »" if statut else ""
+        statut_txt = f" au statut « {STATUTS[statut]} »" if statut else (" ouvertes" if ouvertes else "")
         periode = {1: " aujourd'hui", 7: " sur les 7 derniers jours", 30: " sur les 30 derniers jours",
-                   365: " sur la dernière année"}.get(jours, "")
+                   365: " sur la dernière année"}.get(jours, f" sur les {jours} derniers jours" if jours else "")
         perimetre = f" (agence {self.agence})" if self.agence else ""
         texte = (f"{total[0]} alerte(s){precision}{statut_txt}{periode}{perimetre}, "
                  f"pour un montant total de {float(total[1]):,.2f} DH.".replace(",", " "))
         if recentes:
             texte += " Les plus récentes : " + ", ".join(f"{r['alerte_id']} ({r['niveau']}, {r['compte']})" for r in recentes) + "."
-        return texte, {"type": "alertes", "nombre": total[0], "lignes": recentes}
+        return texte, {"type": "alertes", "nombre": total[0], "montantTotal": float(total[1]), "lignes": recentes}
 
     def _alerte(self, alerte_id: str):
         r = self.db.execute(text("SELECT a.*, c.numero, c.agence_id FROM alertes a JOIN comptes c USING (compte_id) "

@@ -11,6 +11,8 @@ const ACTIONS = {
   CREATION_UTILISATEUR: ['Création d\'utilisateur', 'mid'], MODIFICATION_UTILISATEUR: ['Modification d\'utilisateur', 'mid'],
   MODIFICATION_REGLE: ['Modification de règle', 'mid'], MODIFICATION_SEUILS: ['Modification des seuils', 'mid'],
   VERIFICATION_IMPORT: ['Vérification d\'import', 'info'], CHARGEMENT_BASE: ['Chargement de la base', 'gray'],
+  ENVOI_SMS_CLIENT: ['SMS envoyé au client', 'primary'], REPONSE_CLIENT: ['Réponse du client (lien SMS)', 'info'],
+  SMS_TEST: ['SMS de test', 'gray'], COMPTE_DEMO_SMS: ['Compte de démonstration SMS', 'mid'],
 }
 const TAILLE = 25
 

@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bot, Plus, Send } from 'lucide-react'
+import { Bot, Plus, Send, Sparkles, Database, AlertTriangle } from 'lucide-react'
 import { PageHeader, Card, NiveauBadge, StatutBadge, Loading } from '../../components/ui'
 import { api } from '../../api/client'
 import { useApi } from '../../api/hooks'
 import { useAuth } from '../../context/AuthContext'
 import { fmtDate, fmtMoney } from '../../utils/format'
+
+const SUGGESTIONS_LLM = {
+  analyste: ['Quelles alertes urgentes dois-je traiter en priorité ?', "Explique-moi pourquoi l'alerte AL-004910 est urgente",
+    'Quelles sont les habitudes du client du compte MA00001598 ?', 'Résume l\'activité de fraude des 3 derniers mois'],
+  responsable: ['Quelles alertes de mon agence sont encore ouvertes ?', 'Résume les alertes de mon agence ce mois-ci',
+    'Que signifie la règle S2 ?'],
+  admin: ['Le modèle est-il performant ? Explique simplement', 'Quelles agences ont le plus d\'alertes ouvertes ?',
+    'Résume les indicateurs des 6 derniers mois'],
+}
 
 const SUGGESTIONS = {
   analyste: ["Combien d'alertes urgentes sont nouvelles ?", 'Alertes en investigation ce mois-ci', 'Quelles agences ont le plus d\'alertes ouvertes ?', 'Performances du modèle', 'Quelles sont les règles ?'],
@@ -34,10 +43,25 @@ function Donnees({ d, base }) {
   return null
 }
 
+/** D'où vient la réponse : outils consultés par le LLM, ou réponse à base de règles si Groq a échoué. */
+function Provenance({ d }) {
+  if (!d?.mode) return null
+  if (d.erreurLLM) return <div className="provenance warn"><AlertTriangle size={13} />Réponse sans IA : {d.erreurLLM}</div>
+  if (d.mode !== 'llm') return null
+  return (
+    <div className="provenance">
+      <Sparkles size={13} />
+      {d.outils?.length ? <>A consulté : {[...new Set(d.outils.map((o) => o.libelle))].join(', ')}</> : 'Réponse sans consulter la base'}
+    </div>
+  )
+}
+
 /** Assistant conversationnel : conversations enregistrées, réponses tirées de la base (périmètre de l'utilisateur). */
 export default function Assistant({ base }) {
   const { role } = useAuth()
   const { data: convs, reload: rechargerConvs } = useApi('/api/assistant/conversations')
+  const { data: statut } = useApi('/api/assistant/statut')
+  const llm = statut?.mode === 'llm'
   const [actuelle, setActuelle] = useState(null)
   const [messages, setMessages] = useState([])
   const [texte, setTexte] = useState('')
@@ -68,7 +92,15 @@ export default function Assistant({ base }) {
 
   return (
     <>
-      <PageHeader title="Assistant IA" subtitle="Posez vos questions en français : alertes, comptes, opérations, règles, performances du modèle. Les réponses viennent de la base, dans la limite de vos droits." />
+      <PageHeader title="Assistant IA"
+        subtitle={llm
+          ? 'Posez vos questions en langage naturel. Le modèle de langage consulte la base avec vos droits, il ne voit que ce que les outils lui renvoient.'
+          : 'Posez vos questions en français : alertes, comptes, opérations, règles, performances du modèle. Les réponses viennent de la base, dans la limite de vos droits.'}
+        actions={statut && (
+          <span className={`mode-ia ${llm ? 'on' : ''}`} title={llm ? `Fournisseur ${statut.fournisseur}, modèle ${statut.modele}` : 'Aucune clé GROQ_API_KEY : assistant à base de règles'}>
+            {llm ? <><Sparkles size={14} />LLM {statut.fournisseur} : {statut.modele}</> : <><Database size={14} />Mode règles (sans LLM)</>}
+          </span>
+        )} />
       <Card pad={false}>
         <div className="chat">
           <div className="chat-list">
@@ -89,17 +121,18 @@ export default function Assistant({ base }) {
                 <div key={m.id} className={`msg ${m.auteur === 'UTILISATEUR' ? 'user' : 'bot'}`}>
                   <div style={{ whiteSpace: 'pre-line' }}>{m.contenu}</div>
                   {m.auteur === 'ASSISTANT' && <Donnees d={m.donnees} base={base} />}
-                  {m.donnees?.type === 'compte' && <div className="small muted" style={{ marginTop: 4 }}>Solde : {fmtMoney(m.donnees.compte.solde)}</div>}
+                  {m.auteur === 'ASSISTANT' && <Provenance d={m.donnees} />}
+                  {m.donnees?.type === 'compte' && m.donnees?.mode !== 'llm' && <div className="small muted" style={{ marginTop: 4 }}>Solde : {fmtMoney(m.donnees.compte.solde)}</div>}
                 </div>
               ))}
               {attente && <div className="msg bot typing"><span /><span /><span /></div>}
               <div ref={fin} />
             </div>
             <div className="chips" style={{ padding: '10px 16px 0' }}>
-              {SUGGESTIONS[role.key].map((s) => <button key={s} className="chip" onClick={() => envoyer(s)}>{s}</button>)}
+              {(llm ? SUGGESTIONS_LLM : SUGGESTIONS)[role.key].map((s) => <button key={s} className="chip" onClick={() => envoyer(s)}>{s}</button>)}
             </div>
             <form className="chat-input" onSubmit={(e) => { e.preventDefault(); envoyer() }}>
-              <input className="input" placeholder="Ex. : « Montre-moi le compte MA00001234 » ou « l'alerte AL-005400 »" value={texte} onChange={(e) => setTexte(e.target.value)} />
+              <input className="input" placeholder={llm ? 'Ex. : « Pourquoi le compte MA00001598 a-t-il été signalé ? »' : 'Ex. : « Montre-moi le compte MA00001234 » ou « l\'alerte AL-005400 »'} value={texte} onChange={(e) => setTexte(e.target.value)} />
               <button className="btn btn-primary" disabled={attente || !texte.trim()}><Send size={15} />Envoyer</button>
             </form>
           </div>
