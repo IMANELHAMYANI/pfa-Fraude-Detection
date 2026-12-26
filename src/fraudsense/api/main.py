@@ -10,6 +10,7 @@ s.elidrissi@fraudsense.demo (analyste), s.bennani@fraudsense.demo (responsable d
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from fraudsense.api.protection import EnTetesSecurite, LimiteRequetes
 from fraudsense.api.routes import (admin, alertes, assistant, auth, comptes, notifications, public, referentiel,
                                    tableau_de_bord, transactions)
 from sqlalchemy import text
@@ -23,7 +24,9 @@ app = FastAPI(
                 "PaySim rejouées, étude temporelle, graphe transactionnel, moteur d'alertes hybride.")
 
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["*"], allow_headers=["*"])
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
+app.add_middleware(LimiteRequetes)      # 429 au-delà du nombre de requêtes autorisé par minute
+app.add_middleware(EnTetesSecurite)     # en-têtes de sécurité sur chaque réponse
 
 for module in (auth, referentiel, tableau_de_bord, transactions, alertes, comptes, notifications, assistant, admin,
                public):

@@ -20,7 +20,24 @@ from fraudsense.api.dependances import base
 from fraudsense.api.services.journal import journaliser
 from fraudsense.db import schema as S
 
-CLE = os.getenv("SECRET_KEY", "cle-de-developpement-a-changer").encode()
+CLES_D_EXEMPLE = {"change-moi-par-une-longue-chaine-aleatoire", "cle-de-developpement-a-changer"}
+
+
+def verifier_cle(cle: str | None) -> bytes:
+    """La clé qui signe les jetons doit être secrète et longue : sinon n'importe qui pourrait fabriquer un jeton.
+
+    L'API refuse de démarrer avec une clé absente, trop courte (< 32 caractères) ou laissée à sa valeur d'exemple.
+    """
+    cle = (cle or "").strip()
+    if not cle or cle in CLES_D_EXEMPLE or len(cle) < 32:
+        raise RuntimeError(
+            "SECRET_KEY absente ou trop faible dans le fichier .env. Générez-en une avec :\n"
+            "    python -c \"import secrets; print(secrets.token_urlsafe(48))\"\n"
+            "puis mettez la ligne SECRET_KEY=<la valeur> dans .env et relancez l'API.")
+    return cle.encode()
+
+
+CLE = verifier_cle(os.getenv("SECRET_KEY"))
 DUREE_S = 8 * 3600
 ROLES = {"ADMIN": "admin", "ANALYSTE": "analyste", "RESPONSABLE": "responsable"}
 LIBELLES_ROLES = {"admin": "Administrateur", "analyste": "Analyste", "responsable": "Responsable d'agence"}

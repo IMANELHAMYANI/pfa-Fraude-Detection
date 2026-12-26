@@ -143,7 +143,10 @@ def test_graphe_et_temporel(analyste):
     assert client.get("/api/comptes/MA99999999/graphe", headers=analyste).status_code == 404
 
 
-def test_assistant(analyste, responsable):
+def test_assistant(analyste, responsable, monkeypatch):
+    # Ce test vérifie l'assistant à base de règles : on retire la clé Groq pour ne pas appeler le vrai LLM
+    # (réponses non déterministes, quota consommé). Le mode LLM est testé plus bas avec un faux LLM.
+    monkeypatch.setenv("GROQ_API_KEY", "")
     c = client.post("/api/assistant/conversations", json={"titre": "Test"}, headers=analyste).json()
     r = client.post(f"/api/assistant/conversations/{c['id']}/messages",
                     json={"contenu": "Combien d'alertes urgentes nouvelles ?"}, headers=analyste).json()
@@ -350,3 +353,37 @@ def test_sms_vers_le_numero_du_client_et_reponse(monkeypatch):
             c.execute(text("UPDATE alertes SET statut = :s, traitee_le = NULL, analyste_id = NULL WHERE alerte_id = :a"),
                       {"s": statut, "a": alerte})
             c.execute(text("UPDATE clients SET telephone = :t WHERE client_id = :c"), {"t": tel_avant, "c": client_id})
+
+
+# --- Protections HTTP ------------------------------------------------------------------------------------
+def test_cle_secrete_faible_refusee():
+    from fraudsense.api.securite import verifier_cle
+    for faible in (None, "", "court", "change-moi-par-une-longue-chaine-aleatoire", "cle-de-developpement-a-changer"):
+        with pytest.raises(RuntimeError):
+            verifier_cle(faible)
+    assert verifier_cle("x" * 40) == b"x" * 40
+
+
+def test_en_tetes_de_securite():
+    r = client.get("/api/sante")
+    assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["X-Frame-Options"] == "DENY"
+    assert "default-src 'none'" in r.headers["Content-Security-Policy"] and r.headers["Cache-Control"] == "no-store"
+    assert "Content-Security-Policy" not in client.get("/docs").headers     # la documentation reste utilisable
+
+
+def test_limitation_des_requetes(monkeypatch):
+    from fraudsense.api import protection
+    monkeypatch.setenv("LIMITE_PUBLIC_MINUTE", "3")
+    # nouvelle application de test pour repartir de compteurs vides
+    from fastapi import FastAPI
+    app2 = FastAPI()
+    app2.add_middleware(protection.LimiteRequetes)
+
+    @app2.get("/api/public/ping")
+    def ping():
+        return {"ok": True}
+    c2 = TestClient(app2)
+    codes = [c2.get("/api/public/ping").status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    r = c2.get("/api/public/ping")
+    assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
