@@ -38,6 +38,7 @@ CREATE TABLE clients (
 	agence_id VARCHAR(8) NOT NULL, 
 	date_naissance DATE, 
 	sexe VARCHAR(1), 
+	telephone VARCHAR(20), 
 	PRIMARY KEY (client_id), 
 	FOREIGN KEY(agence_id) REFERENCES agences (agence_id)
 );
@@ -151,13 +152,13 @@ CREATE TABLE alertes (
 	FOREIGN KEY(analyste_id) REFERENCES utilisateurs (utilisateur_id)
 );
 
-CREATE INDEX ix_alertes_debut ON alertes (debut);
-
-CREATE INDEX ix_alertes_statut ON alertes (statut);
-
 CREATE INDEX ix_alertes_compte_id ON alertes (compte_id);
 
+CREATE INDEX ix_alertes_debut ON alertes (debut);
+
 CREATE INDEX ix_alertes_niveau ON alertes (niveau);
+
+CREATE INDEX ix_alertes_statut ON alertes (statut);
 
 CREATE TABLE attaques (
 	attaque_id VARCHAR(8) NOT NULL, 
@@ -207,9 +208,9 @@ CREATE TABLE operations (
 
 CREATE INDEX ix_operations_compte_horodatage ON operations (compte_id, horodatage);
 
-CREATE INDEX ix_operations_partenaire ON operations (compte_partenaire);
-
 CREATE INDEX ix_operations_horodatage ON operations (horodatage);
+
+CREATE INDEX ix_operations_partenaire ON operations (compte_partenaire);
 
 CREATE TABLE alerte_operations (
 	alerte_id VARCHAR(12) NOT NULL, 
@@ -265,9 +266,9 @@ CREATE TABLE notifications (
 	FOREIGN KEY(client_id) REFERENCES clients (client_id)
 );
 
-CREATE INDEX ix_notifications_client_id ON notifications (client_id);
-
 CREATE INDEX ix_notifications_alerte_id ON notifications (alerte_id);
+
+CREATE INDEX ix_notifications_client_id ON notifications (client_id);
 
 CREATE TABLE predictions (
 	prediction_id BIGSERIAL NOT NULL, 
@@ -295,3 +296,22 @@ CREATE TABLE verite_terrain (
 	PRIMARY KEY (operation_id), 
 	FOREIGN KEY(operation_id) REFERENCES operations (operation_id)
 );
+
+CREATE TABLE envois_messages (
+	envoi_id SERIAL NOT NULL, 
+	notification_id INTEGER, 
+	canal VARCHAR(12) NOT NULL, 
+	fournisseur VARCHAR(20) NOT NULL, 
+	destinataire VARCHAR(20) NOT NULL, 
+	texte TEXT NOT NULL, 
+	statut VARCHAR(12) NOT NULL, 
+	reference VARCHAR(80), 
+	erreur TEXT, 
+	envoye_le TIMESTAMP WITHOUT TIME ZONE NOT NULL, 
+	envoye_par INTEGER, 
+	PRIMARY KEY (envoi_id), 
+	FOREIGN KEY(notification_id) REFERENCES notifications (notification_id), 
+	FOREIGN KEY(envoye_par) REFERENCES utilisateurs (utilisateur_id)
+);
+
+CREATE INDEX ix_envois_messages_notification_id ON envois_messages (notification_id);

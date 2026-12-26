@@ -9,7 +9,7 @@ Le script SQL équivalent est dans `docs/schema.sql`.
 ```powershell
 copy .env.example .env                                # une seule fois
 docker compose up -d                                  # démarre PostgreSQL (port 5433) et Adminer (port 8080)
-python -m fraudsense.db.chargement --reinitialiser    # crée les tables et charge les données (≈ 1 min)
+python -m fraudsense.db.chargement --reinitialiser    # crée les tables et charge les données (≈ 3 min)
 ```
 
 Pour consulter la base dans le navigateur : http://localhost:8080. Choisir **PostgreSQL**, serveur
@@ -20,7 +20,7 @@ Pour consulter la base dans le navigateur : http://localhost:8080. Choisir **Pos
 | Classe du diagramme | Table | Remarque |
 |---|---|---|
 | Utilisateur, Administrateur, Analyste, ResponsableAgence | `utilisateurs` | héritage en une seule table : la colonne `role` indique la sous-classe ; `agence_id` n'est rempli que pour un responsable d'agence |
-| ClientBancaire | `clients` | + `acces_comptes` (titulaire ou mandataire d'un compte) |
+| ClientBancaire | `clients` | + `acces_comptes` (titulaire ou mandataire d'un compte) ; noms fictifs (Berka est anonyme) ; `telephone` pour les SMS |
 | CompteBancaire | `comptes` | + `agences` |
 | ImportationTransaction | `importations_transactions` | chaque import de fichier ; les opérations elles-mêmes sont dans `operations` |
 | ModeleIA | `modeles` | version, algorithme, seuil, métriques, variables |
@@ -29,18 +29,23 @@ Pour consulter la base dans le navigateur : http://localhost:8080. Choisir **Pos
 | HistoriqueAlerte | `historique_alertes` | chaque changement de statut : qui, quand, pourquoi |
 | AnalyseFraude | `analyses_fraude` | décision et justification de l'analyste |
 | Notification | `notifications` | message au client et sa réponse |
+| EnvoiMessage | `envois_messages` | chaque envoi réel d'une notification par SMS : destinataire masqué, texte, résultat du fournisseur |
 | Conversation, Message | `conversations`, `messages` | échanges avec l'assistant |
-| AssistantConversationnel, GrapheTransactionnel, ServiceNotification | — | **services** de l'API (classes Python) : ils agissent sur les tables ci-dessus et n'ont pas de données propres |
+| AssistantConversationnel, AssistantLLM, GrapheTransactionnel, ServiceNotification, CanalEnvoi (SmsInfobip) | — | **services** de l'API (classes Python) : ils agissent sur les tables ci-dessus et n'ont pas de données propres |
 
 Tables ajoutées pour le fonctionnement : `agences`, `acces_comptes`, `alerte_operations`, `regles`, `parametres`,
 `journaux`, et pour l'évaluation uniquement `verite_terrain` et `attaques`.
 
 ## Les tables
 
+22 tables. Au démarrage, l'API ajoute ce qui manquerait à une base chargée plus tôt (table `envois_messages`,
+colonne `clients.telephone`) sans toucher aux données. Pour donner des noms fictifs aux clients d'une base déjà
+chargée : `python -m fraudsense.db.noms_clients`.
+
 | Groupe | Table | Contenu | Lignes |
 |---|---|---|---|
 | Banque | `agences` | 77 agences (une par district Berka) | 77 |
-| | `clients` | clients Berka et titulaires des comptes mules | 5 679 |
+| | `clients` | clients Berka et titulaires des comptes mules (noms fictifs, téléphone facultatif) | 5 679 |
 | | `comptes` | comptes, agence, titulaire, carte, crédit | 4 810 |
 | | `acces_comptes` | qui peut agir sur quel compte (titulaire, mandataire) | 5 679 |
 | | `operations` | toutes les opérations (données brutes) | 1 058 975 |
@@ -52,6 +57,7 @@ Tables ajoutées pour le fonctionnement : `agences`, `acces_comptes`, `alerte_op
 | | `historique_alertes` | changements de statut des alertes | 12 401 |
 | | `analyses_fraude` | décisions des analystes | 1 356 |
 | | `notifications` | messages au titulaire et réponses « Est-ce bien vous ? » | 4 669 |
+| | `envois_messages` | envois réels par SMS (Infobip) et leur résultat | — |
 | | `regles` | les 9 règles métier (U1-U2, S1-S5, I1-I2), activables | 9 |
 | | `parametres` | seuils du moteur | 2 |
 | Application | `utilisateurs` | administrateur, analystes, responsables d'agence | 7 |
@@ -81,6 +87,7 @@ erDiagram
     ALERTES ||--o{ ANALYSES_FRAUDE : "analysée dans"
     UTILISATEURS ||--o{ ANALYSES_FRAUDE : "rédige"
     ALERTES ||--o{ NOTIFICATIONS : "déclenche"
+    NOTIFICATIONS ||--o{ ENVOIS_MESSAGES : "envoyée par"
     CLIENTS ||--o{ NOTIFICATIONS : "reçoit"
     UTILISATEURS ||--o{ CONVERSATIONS : "ouvre"
     CONVERSATIONS ||--|{ MESSAGES : "contient"
