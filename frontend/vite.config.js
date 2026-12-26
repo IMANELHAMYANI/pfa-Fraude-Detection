@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   base: './',
-  // En développement, /api est redirigé vers l'API FastAPI (uvicorn sur le port 8000)
-  server: { proxy: { '/api': 'http://localhost:8000' } },
+  // En développement, /api est redirigé vers l'API FastAPI (uvicorn sur le port 8000).
+  // host: true -> l'interface est aussi joignable depuis un téléphone sur le même Wi-Fi (lien du SMS client).
+  server: { host: true, port: 5173, strictPort: true, proxy: { '/api': 'http://localhost:8000' } },
 })

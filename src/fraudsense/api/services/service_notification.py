@@ -50,7 +50,22 @@ class ServiceNotification:
                            message="FraudSense : la fraude signalée sur votre compte est confirmée. Votre compte est "
                                    "sécurisé et votre agence vous contactera pour le remboursement.")
         self.db.add(n)
+        self.db.flush()
+        self._envoyer_si_possible(n, alerte)
         return n
+
+    def _envoyer_si_possible(self, n: S.Notification, alerte: S.Alerte, utilisateur_id: int | None = None):
+        """Envoi automatique (ex. fraude confirmée) : seulement si le client a un numéro et le service est prêt."""
+        c, telephone = configuration(), self.telephone(alerte)
+        if not (c["infobip"] and telephone) or self.envois_du_jour() >= c["maxParJour"]:
+            return None
+        texte = texte_gsm(n.message)
+        r = canal_sms(c).envoyer(telephone, texte)
+        e = S.EnvoiMessage(notification_id=n.notification_id, canal="SMS", fournisseur=r.fournisseur,
+                           destinataire=masquer(telephone), texte=texte, statut=r.statut, reference=r.reference,
+                           erreur=r.erreur, envoye_le=datetime.now(), envoye_par=utilisateur_id)
+        self.db.add(e)
+        return e
 
     def enregistrer_reponse(self, notification: S.Notification, reponse: str) -> S.Alerte:
         """Réponse du client à « Est-ce bien vous ? » : CONFIRME (c'est bien moi) ou CONTESTE."""

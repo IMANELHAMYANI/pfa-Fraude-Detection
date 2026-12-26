@@ -333,12 +333,20 @@ def test_sms_vers_le_numero_du_client_et_reponse(monkeypatch):
         assert client.post(f"/api/public/reponse/{lien}", json={"reponse": "CONFIRME"}).status_code == 409
         dossier = client.get(f"/api/alertes/{alerte}", headers=ana).json()
         assert any(n["reponse"] == "CONTESTE" and n["envois"] for n in dossier["notifications"])
+
+        # l'analyste confirme la fraude : le client reçoit automatiquement le SMS d'information
+        dossier = client.patch(f"/api/alertes/{alerte}", headers=ana, json={"statut": "CONFIRMEE"}).json()
+        info = [n for n in dossier["notifications"] if n["type"] == "INFORMATION_DECISION"]
+        assert info and info[0]["envois"][0]["statut"] == "ACCEPTE" and len(envoyes) == 2
     finally:   # remise en état des données de démonstration
         with moteur().begin() as c:
             c.execute(text("DELETE FROM envois_messages WHERE notification_id IN (SELECT notification_id FROM "
                            "notifications WHERE alerte_id = :a)"), {"a": alerte})
-            c.execute(text("DELETE FROM historique_alertes WHERE alerte_id = :a AND origine = 'CLIENT'"), {"a": alerte})
+            c.execute(text("DELETE FROM historique_alertes WHERE alerte_id = :a AND origine IN ('CLIENT', 'ANALYSTE')"),
+                      {"a": alerte})
+            c.execute(text("DELETE FROM analyses_fraude WHERE alerte_id = :a"), {"a": alerte})
             c.execute(text("DELETE FROM notifications WHERE notification_id > :m"), {"m": max_notif})
             c.execute(text("UPDATE notifications SET reponse = NULL, repondue_le = NULL WHERE alerte_id = :a"), {"a": alerte})
-            c.execute(text("UPDATE alertes SET statut = :s, traitee_le = NULL WHERE alerte_id = :a"), {"s": statut, "a": alerte})
+            c.execute(text("UPDATE alertes SET statut = :s, traitee_le = NULL, analyste_id = NULL WHERE alerte_id = :a"),
+                      {"s": statut, "a": alerte})
             c.execute(text("UPDATE clients SET telephone = :t WHERE client_id = :c"), {"t": tel_avant, "c": client_id})
