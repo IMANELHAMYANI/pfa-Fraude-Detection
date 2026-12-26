@@ -2,7 +2,7 @@
 
 ``CanalEnvoi`` définit une seule opération, ``envoyer(numero, texte)``. Deux implémentations :
 - ``SmsInfobip`` : vrai SMS via l'API Infobip (compte d'essai : uniquement vers le numéro vérifié) ;
-- ``SmsSimule`` : rien ne part, l'envoi est seulement enregistré (comportement par défaut).
+- ``SmsSimule`` : rien ne part (utilisé seulement par les tests automatiques).
 
 En production, la banque brancherait ici son propre fournisseur SMS : seule une classe change.
 
@@ -10,7 +10,6 @@ Configuration (fichier ``.env``, jamais sur GitHub) :
     INFOBIP_API_KEY=...            clé API Infobip
     INFOBIP_BASE_URL=xxxxx.api.infobip.com
     INFOBIP_EXPEDITEUR=            (facultatif) nom d'expéditeur ; vide = expéditeur de test d'Infobip
-    SMS_NUMERO_DEMO=06 12 34 56 78 numéro qui reçoit les SMS du compte de démonstration (le vôtre)
     SMS_MAX_PAR_JOUR=10            garde-fou : l'essai Infobip ne compte que quelques SMS gratuits
     APP_URL_PUBLIQUE=              (facultatif) adresse de l'interface vue depuis le téléphone
 """
@@ -106,11 +105,9 @@ def ip_locale() -> str:
 
 def configuration() -> dict:
     cle, base = os.getenv("INFOBIP_API_KEY", "").strip(), os.getenv("INFOBIP_BASE_URL", "").strip()
-    numero = normaliser_numero(os.getenv("SMS_NUMERO_DEMO"))
     return {
         "infobip": bool(cle and base), "cle": cle, "base": base,
         "expediteur": os.getenv("INFOBIP_EXPEDITEUR", "").strip() or None,
-        "numero": numero, "numeroMasque": masquer(numero),
         "maxParJour": int(os.getenv("SMS_MAX_PAR_JOUR", "10") or 10),
         "urlPublique": (os.getenv("APP_URL_PUBLIQUE", "").strip() or f"http://{ip_locale()}:5173").rstrip("/"),
     }
@@ -118,7 +115,7 @@ def configuration() -> dict:
 
 def canal_sms(config: dict | None = None) -> CanalEnvoi:
     c = config or configuration()
-    return SmsInfobip(c["cle"], c["base"], c["expediteur"]) if c["infobip"] and c["numero"] else SmsSimule()
+    return SmsInfobip(c["cle"], c["base"], c["expediteur"]) if c["infobip"] else SmsSimule()
 
 
 GSM_GARDES = set("éèùìòàÉÇüöäñÑÜÖÄ")

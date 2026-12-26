@@ -1,7 +1,6 @@
 import { useSearchParams, useNavigate } from 'react-router-dom'
-import { PageHeader, Card, DataTable, NiveauBadge, Badge, Pager, Loading, ErrorBox, useToast } from '../../components/ui'
+import { PageHeader, Card, DataTable, NiveauBadge, Badge, Pager, Loading, ErrorBox } from '../../components/ui'
 import { useApi } from '../../api/hooks'
-import { api } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
 import { fmtDate, TYPES_NOTIF, REPONSES } from '../../utils/format'
 
@@ -12,19 +11,11 @@ export default function Notifications({ base }) {
   const { role, agenceName } = useAuth()
   const navigate = useNavigate()
   const [sp, setSp] = useSearchParams()
-  const [toast, notifier] = useToast()
   const type = sp.get('type') || ''
   const reponse = sp.get('reponse') || ''
   const page = Number(sp.get('page') || 1)
   const maj = (k, v) => { const n = new URLSearchParams(sp); v ? n.set(k, v) : n.delete(k); if (k !== 'page') n.delete('page'); setSp(n, { replace: true }) }
   const { data, error, reload } = useApi('/api/notifications', { type, reponse, page, taille: TAILLE })
-  const analyste = role.key === 'analyste'
-
-  const repondre = async (e, n, r) => {
-    e.stopPropagation()
-    try { await api(`/api/notifications/${n.id}/reponse`, { method: 'POST', body: { reponse: r } }); notifier('Réponse du client enregistrée'); reload() }
-    catch (err) { notifier(err.message) }
-  }
 
   return (
     <>
@@ -57,18 +48,13 @@ export default function Notifications({ base }) {
                 { key: 'reponse', label: 'Réponse du client', render: (n) => (n.reponse
                   ? <Badge tone={n.reponse === 'CONTESTE' ? 'high' : 'low'}>{REPONSES[n.reponse]}</Badge>
                   : n.type === 'DEMANDE_CONFIRMATION'
-                    ? (analyste ? <span className="dossier-actions">
-                        <button className="btn btn-sm" onClick={(e) => repondre(e, n, 'CONFIRME')}>C'est moi</button>
-                        <button className="btn btn-sm btn-danger" onClick={(e) => repondre(e, n, 'CONTESTE')}>Conteste</button>
-                      </span> : <Badge tone="mid">En attente</Badge>)
+                    ? <Badge tone="mid">En attente</Badge>
                     : <span className="muted">—</span>) },
               ].map((c) => ({ ...c, sortable: false }))} />
             <Pager page={page} taille={TAILLE} total={data.total} onPage={(p) => maj('page', p)} />
           </>
         )}
       </Card>
-      {analyste && <p className="small muted" style={{ marginTop: 10 }}>Les boutons « C'est moi » et « Conteste » simulent la réponse du client depuis son application bancaire (démonstration).</p>}
-      {toast}
     </>
   )
 }

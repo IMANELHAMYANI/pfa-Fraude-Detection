@@ -111,19 +111,23 @@ def test_traitement_alerte(analyste):
                            "WHERE alerte_id = :a"), {"a": aid})
 
 
-def test_reponse_client(analyste):
+def test_reponse_client_par_le_lien():
+    """Le client répond lui-même depuis le lien signé de son SMS (plus de réponse simulée par l'analyste)."""
+    from fraudsense.api.services.liens_client import creer_jeton
     with moteur().connect() as c:
-        nid, aid = c.execute(text("SELECT notification_id, alerte_id FROM notifications WHERE type = 'DEMANDE_CONFIRMATION' "
-                                  "AND reponse IS NULL LIMIT 1")).one()
+        nid, aid, statut = c.execute(text(
+            "SELECT n.notification_id, n.alerte_id, a.statut FROM notifications n JOIN alertes a USING (alerte_id) "
+            "WHERE n.type = 'DEMANDE_CONFIRMATION' AND n.reponse IS NULL AND a.statut = 'NOUVELLE' LIMIT 1")).one()
     try:
-        r = client.post(f"/api/notifications/{nid}/reponse", json={"reponse": "CONTESTE"}, headers=analyste).json()
-        assert r["statutAlerte"] == "EN_COURS"
-        assert client.post(f"/api/notifications/{nid}/reponse", json={"reponse": "CONFIRME"}, headers=analyste).status_code == 409
+        assert client.post(f"/api/notifications/{nid}/reponse", json={"reponse": "CONTESTE"}).status_code in (404, 405)
+        lien = creer_jeton(nid)
+        assert client.post(f"/api/public/reponse/{lien}", json={"reponse": "CONTESTE"}).json()["statutAlerte"] == "EN_COURS"
+        assert client.post(f"/api/public/reponse/{lien}", json={"reponse": "CONFIRME"}).status_code == 409
     finally:
         with moteur().begin() as c:
             c.execute(text("UPDATE notifications SET reponse = NULL, repondue_le = NULL WHERE notification_id = :n"), {"n": nid})
             c.execute(text("DELETE FROM historique_alertes WHERE alerte_id = :a AND origine = 'CLIENT'"), {"a": aid})
-            c.execute(text("UPDATE alertes SET statut = 'NOUVELLE' WHERE alerte_id = :a"), {"a": aid})
+            c.execute(text("UPDATE alertes SET statut = :s WHERE alerte_id = :a"), {"s": statut, "a": aid})
 
 
 def test_graphe_et_temporel(analyste):
@@ -272,7 +276,7 @@ def test_sms_numero_et_lien_signe():
     assert texte_gsm("bloquée à 3 h, êtes-vous là ? Opération reçue") == "bloquée à 3 h, etes-vous là ? Opération recue"
 
 
-def test_sms_reel_compte_demo_et_reponse_du_client(monkeypatch):
+def test_sms_vers_le_numero_du_client_et_reponse(monkeypatch):
     from fraudsense.api.services import canaux
     envoyes = []
 
@@ -286,37 +290,42 @@ def test_sms_reel_compte_demo_et_reponse_du_client(monkeypatch):
         return FausseReponse()
     monkeypatch.setattr(canaux.httpx, "post", faux_post)
     for k, v in {"INFOBIP_API_KEY": "cle-test", "INFOBIP_BASE_URL": "test.api.infobip.com",
-                 "SMS_NUMERO_DEMO": "0612345678", "APP_URL_PUBLIQUE": "http://192.168.1.20:5173"}.items():
+                 "APP_URL_PUBLIQUE": "http://192.168.1.20:5173"}.items():
         monkeypatch.setenv(k, v)
 
     with moteur().connect() as c:
-        alerte, compte, statut = c.execute(text(
-            "SELECT a.alerte_id, c.numero, a.statut FROM alertes a JOIN comptes c USING (compte_id) "
+        alerte, compte, statut, client_id = c.execute(text(
+            "SELECT a.alerte_id, c.numero, a.statut, c.titulaire_id FROM alertes a JOIN comptes c USING (compte_id) "
             "WHERE a.niveau = 'Suspecte' AND a.statut = 'NOUVELLE' ORDER BY a.alerte_id LIMIT 1")).one()
-        autre = c.execute(text("SELECT a.alerte_id FROM alertes a JOIN comptes c USING (compte_id) WHERE a.niveau = "
-                               "'Suspecte' AND a.statut = 'NOUVELLE' AND c.numero <> :n LIMIT 1"), {"n": compte}).scalar()
-        avant = c.execute(text("SELECT valeur FROM parametres WHERE cle = 'sms_demo'")).scalar()
+        autre = c.execute(text("SELECT a.alerte_id FROM alertes a JOIN comptes c USING (compte_id) "
+                               "JOIN clients cl ON cl.client_id = c.titulaire_id WHERE a.niveau = 'Suspecte' "
+                               "AND a.statut = 'NOUVELLE' AND cl.telephone IS NULL AND c.numero <> :n LIMIT 1"),
+                          {"n": compte}).scalar()
+        max_notif = c.execute(text("SELECT COALESCE(max(notification_id), 0) FROM notifications")).scalar()
+        tel_avant = c.execute(text("SELECT telephone FROM clients WHERE client_id = :c"), {"c": client_id}).scalar()
     adm, ana = jeton("y.alaoui@fraudsense.demo"), jeton("s.elidrissi@fraudsense.demo")
-    max_notif = None
     try:
-        with moteur().connect() as c:
-            max_notif = c.execute(text("SELECT COALESCE(max(notification_id), 0) FROM notifications")).scalar()
-        assert client.put("/api/admin/sms/compte-demo", headers=adm, json={"compte": compte}).status_code == 200
+        assert client.put("/api/admin/clients/telephone", headers=adm,
+                          json={"compte": compte, "telephone": "abc"}).status_code == 422
+        r = client.put("/api/admin/clients/telephone", headers=adm, json={"compte": compte, "telephone": "06 12 34 56 78"})
+        assert r.json()["telephone"].startswith("+212 6")
         etat = client.get("/api/admin/sms", headers=adm).json()
-        assert etat["infobip"] and etat["compteDemo"] == compte and "cle-test" not in str(etat)
+        assert etat["infobip"] and any(x["compte"] == compte for x in etat["clients"]) and "cle-test" not in str(etat)
 
+        dossier = client.get(f"/api/alertes/{alerte}", headers=ana).json()
+        assert dossier["sms"]["possible"] and dossier["sms"]["telephone"].startswith("+212")
         r = client.post(f"/api/alertes/{alerte}/notifier-client", headers=ana).json()
         assert r["statut"] == "ACCEPTE" and r["fournisseur"] == "INFOBIP"
         corps = envoyes[-1]["corps"]["messages"][0]
         assert corps["destinations"][0]["to"] == "212612345678" and envoyes[-1]["auth"] == "App cle-test"
-        lien = re.search(r"/#/r/(\S+)", corps["text"]).group(1)
         assert len(corps["text"]) <= 160
+        lien = re.search(r"/#/r/(\S+)", corps["text"]).group(1)
 
-        # une alerte d'un autre compte : rien ne part vraiment
-        assert client.post(f"/api/alertes/{autre}/notifier-client", headers=ana).json()["statut"] == "SIMULE"
-        assert len(envoyes) == 1
+        # un client sans numéro : rien ne part, et l'analyste sait pourquoi
+        r = client.post(f"/api/alertes/{autre}/notifier-client", headers=ana)
+        assert r.status_code == 409 and "numéro" in r.json()["detail"] and len(envoyes) == 1
 
-        # le client ouvre le lien et conteste
+        # le client ouvre le lien et conteste ; l'analyste le voit dans le dossier
         assert client.get("/api/public/reponse/1.faux").status_code == 404
         vue = client.get(f"/api/public/reponse/{lien}").json()
         assert vue["reponse"] is None and "score" not in vue
@@ -326,13 +335,10 @@ def test_sms_reel_compte_demo_et_reponse_du_client(monkeypatch):
         assert any(n["reponse"] == "CONTESTE" and n["envois"] for n in dossier["notifications"])
     finally:   # remise en état des données de démonstration
         with moteur().begin() as c:
-            c.execute(text("DELETE FROM envois_messages WHERE notification_id > :m"), {"m": max_notif or 0})
-            c.execute(text("DELETE FROM historique_alertes WHERE alerte_id IN (:a, :b) AND origine = 'CLIENT'"),
-                      {"a": alerte, "b": autre})
-            c.execute(text("DELETE FROM notifications WHERE notification_id > :m"), {"m": max_notif or 0})
+            c.execute(text("DELETE FROM envois_messages WHERE notification_id IN (SELECT notification_id FROM "
+                           "notifications WHERE alerte_id = :a)"), {"a": alerte})
+            c.execute(text("DELETE FROM historique_alertes WHERE alerte_id = :a AND origine = 'CLIENT'"), {"a": alerte})
+            c.execute(text("DELETE FROM notifications WHERE notification_id > :m"), {"m": max_notif})
+            c.execute(text("UPDATE notifications SET reponse = NULL, repondue_le = NULL WHERE alerte_id = :a"), {"a": alerte})
             c.execute(text("UPDATE alertes SET statut = :s, traitee_le = NULL WHERE alerte_id = :a"), {"s": statut, "a": alerte})
-            if avant is None:
-                c.execute(text("DELETE FROM parametres WHERE cle = 'sms_demo'"))
-            else:
-                c.execute(text("UPDATE parametres SET valeur = CAST(:v AS jsonb) WHERE cle = 'sms_demo'"),
-                          {"v": json.dumps(avant)})
+            c.execute(text("UPDATE clients SET telephone = :t WHERE client_id = :c"), {"t": tel_avant, "c": client_id})

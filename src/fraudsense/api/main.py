@@ -12,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from fraudsense.api.routes import (admin, alertes, assistant, auth, comptes, notifications, public, referentiel,
                                    tableau_de_bord, transactions)
+from sqlalchemy import text
+
 from fraudsense.db import schema as S
 from fraudsense.db.connexion import moteur
 
@@ -28,5 +30,8 @@ for module in (auth, referentiel, tableau_de_bord, transactions, alertes, compte
     app.include_router(module.routeur)
 
 
-# Crée les tables ajoutées depuis le chargement de la base (ex. ``envois_messages``) sans toucher aux données
+# Ajoute ce qui est apparu depuis le chargement de la base, sans toucher aux données :
+# tables nouvelles (ex. ``envois_messages``) et colonne ``clients.telephone``
 S.Base.metadata.create_all(moteur(), checkfirst=True)
+with moteur().begin() as _c:
+    _c.execute(text("ALTER TABLE clients ADD COLUMN IF NOT EXISTS telephone varchar(20)"))

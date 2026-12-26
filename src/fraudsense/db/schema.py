@@ -52,6 +52,7 @@ class Client(Base):
     agence_id: Mapped[str] = mapped_column(ForeignKey("agences.agence_id"))
     date_naissance: Mapped[date | None] = mapped_column(Date)
     sexe: Mapped[str | None] = mapped_column(String(1))
+    telephone: Mapped[str | None] = mapped_column(String(20))   # format international (212…) ; vide = pas de SMS
 
 
 class Compte(Base):

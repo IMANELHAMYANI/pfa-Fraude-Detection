@@ -78,16 +78,9 @@ export default function AlerteDossier({ base }) {
     setEnvoiSms(true)
     try {
       const r = await api(`/api/alertes/${id}/notifier-client`, { method: 'POST' })
-      notifier(r.statut === 'ACCEPTE' ? `SMS envoyé au ${r.destinataire}` : r.statut === 'SIMULE' ? 'SMS simulé (compte hors démonstration)' : `Échec de l'envoi : ${r.erreur}`)
+      notifier(r.statut === 'ACCEPTE' ? `SMS envoyé au ${r.destinataire}` : `Échec de l'envoi : ${r.erreur}`)
       reload()
     } catch (e) { notifier(e.message) } finally { setEnvoiSms(false) }
-  }
-  const reponseClient = async (n, reponse) => {
-    try {
-      await api(`/api/notifications/${n.id}/reponse`, { method: 'POST', body: { reponse } })
-      notifier(reponse === 'CONFIRME' ? 'Le client confirme : fausse alerte' : 'Le client conteste : dossier prioritaire')
-      reload()
-    } catch (e) { notifier(e.message) }
   }
   const ACTIONS = {
     CONFIRMEE: { titre: 'Confirmer la fraude', bouton: 'Confirmer la fraude', classe: 'btn-danger', aide: 'Le client sera informé par SMS que la fraude est confirmée et que son compte est sécurisé.' },
@@ -171,9 +164,10 @@ export default function AlerteDossier({ base }) {
             <div className="sms-bar">
               <Smartphone size={16} color="var(--primary)" />
               <span className="small" style={{ flex: 1, minWidth: 180 }}>
-                {a.sms?.reelPossible ? <>Le titulaire recevra un <b>vrai SMS</b> (compte de démonstration).</> : <>SMS simulé. {a.sms?.raison}</>}
+                {a.sms?.telephone ? <>Téléphone du titulaire : <b className="mono">{a.sms.telephone}</b></> : null}
+                {!a.sms?.possible && <span style={{ display: 'block', color: 'var(--mid)' }}>{a.sms?.raison}</span>}
               </span>
-              <button className="btn btn-primary btn-sm" disabled={envoiSms} onClick={envoyerSms}>
+              <button className="btn btn-primary btn-sm" disabled={envoiSms || !a.sms?.possible} onClick={envoyerSms}>
                 <Send size={14} />{envoiSms ? 'Envoi…' : a.notifications.some((n) => n.envois?.length) ? 'Renvoyer le SMS au client' : 'Envoyer le SMS au client'}
               </button>
             </div>
@@ -188,21 +182,12 @@ export default function AlerteDossier({ base }) {
               {n.envois?.map((e, i) => (
                 <span key={i} className={`envoi ${e.statut === 'ACCEPTE' ? 'ok' : e.statut === 'ECHEC' ? 'ko' : 'sim'}`}>
                   {e.statut === 'ACCEPTE' ? <CheckCircle2 size={13} /> : e.statut === 'ECHEC' ? <XCircle size={13} /> : <CircleDashed size={13} />}
-                  {e.statut === 'ACCEPTE' ? `SMS réel envoyé au ${e.destinataire}` : e.statut === 'ECHEC' ? `Échec de l'envoi : ${e.erreur}` : 'Envoi simulé'} · {fmtDate(e.envoyeLe)}
+                  {e.statut === 'ACCEPTE' ? `SMS envoyé au ${e.destinataire}` : e.statut === 'ECHEC' ? `Échec de l'envoi : ${e.erreur}` : 'Envoi non effectué'} · {fmtDate(e.envoyeLe)}
                 </span>
               ))}
               {n.reponse && <Badge tone={n.reponse === 'CONTESTE' ? 'high' : 'low'}>{REPONSES[n.reponse]} le {fmtDate(n.reponduLe)}</Badge>}
-              {!n.reponse && n.type === 'DEMANDE_CONFIRMATION' && n.envois?.some((e) => e.statut === 'ACCEPTE') && (
-                <Badge tone="mid">En attente de la réponse du client sur son téléphone…</Badge>
-              )}
               {!n.reponse && n.type === 'DEMANDE_CONFIRMATION' && (
-                analyste ? (
-                  <div className="dossier-actions">
-                    <span className="small muted">Simuler la réponse du client :</span>
-                    <button className="btn btn-sm" onClick={() => reponseClient(n, 'CONFIRME')}>« Oui, c'est moi »</button>
-                    <button className="btn btn-sm btn-danger" onClick={() => reponseClient(n, 'CONTESTE')}>« Non, ce n'est pas moi »</button>
-                  </div>
-                ) : <Badge tone="mid">En attente de la réponse du client</Badge>
+                <Badge tone="mid">En attente de la réponse du client</Badge>
               )}
             </div>
           ))}

@@ -249,69 +249,80 @@ async def verifier_import(fichier: UploadFile = File(...), u: S.Utilisateur = De
             "rejetees": rejetees if not erreurs else nb, **rapport}
 
 
-# --- SMS réels (notifications aux clients) ---------------------------------------------------------------
-from fraudsense.api.services.canaux import canal_sms, configuration as config_sms, texte_gsm  # noqa: E402
+# --- SMS aux clients : configuration, numéros de téléphone, SMS de test --------------------------------
+from fraudsense.api.services.canaux import (canal_sms, configuration as config_sms, masquer,  # noqa: E402
+                                            normaliser_numero, texte_gsm)
 from fraudsense.api.services.commun import compte_id as lire_compte  # noqa: E402
-from fraudsense.api.services.service_notification import CLE_COMPTE_DEMO, ServiceNotification  # noqa: E402
+from fraudsense.api.services.service_notification import ServiceNotification  # noqa: E402
 
 
 @routeur.get("/sms")
 def etat_sms(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
-    """État des SMS réels : configuration (sans jamais renvoyer la clé), compte de démonstration, derniers envois."""
-    c, service = config_sms(), ServiceNotification(db)
-    demo = service.compte_demo()
-    titulaire = db.execute(text("SELECT cl.nom_affiche FROM comptes c JOIN clients cl ON cl.client_id = c.titulaire_id "
-                                "WHERE c.numero = :n"), {"n": demo}).scalar() if demo else None
-    suggestions = lignes(db.execute(text("""
-        SELECT a.alerte_id AS alerte, a.niveau, c.numero AS compte, cl.nom_affiche AS titulaire, a.montant_total AS montant
-        FROM alertes a JOIN comptes c USING (compte_id) JOIN clients cl ON cl.client_id = c.titulaire_id
-        WHERE a.statut = 'NOUVELLE' AND a.niveau IN ('Suspecte', 'Urgente')
-        ORDER BY (a.niveau = 'Suspecte') DESC, a.debut DESC LIMIT 4""")))
+    """État du service SMS (sans jamais renvoyer la clé), clients joignables par SMS, derniers envois."""
+    c = config_sms()
+    clients = lignes(db.execute(text("""
+        SELECT cl.client_id AS id, cl.nom_affiche AS nom, cl.telephone, min(c.numero) AS compte, cl.agence_id AS agence,
+               count(a.alerte_id) FILTER (WHERE a.statut IN ('NOUVELLE', 'EN_COURS') AND a.niveau <> 'Investigation')
+                 AS "alertesOuvertes"
+        FROM clients cl JOIN comptes c ON c.titulaire_id = cl.client_id LEFT JOIN alertes a ON a.compte_id = c.compte_id
+        WHERE cl.telephone IS NOT NULL GROUP BY cl.client_id ORDER BY cl.nom_affiche""")))
+    for x in clients:
+        x["telephone"] = masquer(x["telephone"])
     envois = lignes(db.execute(text("""
         SELECT e.envoye_le AS date, n.alerte_id AS alerte, e.fournisseur, e.destinataire, e.statut, e.erreur, e.texte,
                u.nom AS par
         FROM envois_messages e LEFT JOIN notifications n USING (notification_id)
         LEFT JOIN utilisateurs u ON u.utilisateur_id = e.envoye_par ORDER BY e.envoye_le DESC LIMIT 15""")))
-    return {"infobip": c["infobip"], "numeroConfigure": bool(c["numero"]), "numeroMasque": c["numeroMasque"],
-            "expediteur": c["expediteur"], "urlPublique": c["urlPublique"], "maxParJour": c["maxParJour"],
-            "envoyesAujourdhui": service.envois_du_jour(), "compteDemo": demo, "titulaireDemo": titulaire,
-            "suggestions": suggestions, "envois": envois}
+    return {"infobip": c["infobip"], "expediteur": c["expediteur"], "urlPublique": c["urlPublique"],
+            "maxParJour": c["maxParJour"], "envoyesAujourdhui": ServiceNotification(db).envois_du_jour(),
+            "clients": clients, "envois": envois}
 
 
-class CompteDemo(BaseModel):
-    compte: str | None = Field(None, max_length=12)
+class TelephoneClient(BaseModel):
+    compte: str = Field(max_length=12)
+    telephone: str | None = Field(None, max_length=25)
 
 
-@routeur.put("/sms/compte-demo")
-def choisir_compte_demo(corps: CompteDemo, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+@routeur.put("/clients/telephone")
+def telephone_client(corps: TelephoneClient, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """Enregistre (ou retire) le numéro de téléphone du titulaire d'un compte."""
+    cid = lire_compte(corps.compte)
+    compte = db.get(S.Compte, cid) if cid is not None else None
+    if not compte:
+        raise HTTPException(404, "Compte introuvable")
     numero = None
-    if corps.compte:
-        cid = lire_compte(corps.compte)
-        if cid is None or not db.get(S.Compte, cid):
-            raise HTTPException(404, "Compte introuvable")
-        numero = f"MA{cid:08d}"
-    p = db.get(S.Parametre, CLE_COMPTE_DEMO) or S.Parametre(cle=CLE_COMPTE_DEMO)
-    p.valeur, p.modifie_le, p.modifie_par = {"compte": numero}, datetime.now(), u.utilisateur_id
-    db.merge(p)
-    journaliser(db, u.utilisateur_id, "COMPTE_DEMO_SMS", numero)
+    if corps.telephone:
+        numero = normaliser_numero(corps.telephone)
+        if not numero:
+            raise HTTPException(422, "Numéro de téléphone invalide (ex. 06 12 34 56 78 ou +212 6 12 34 56 78)")
+    client = db.get(S.Client, compte.titulaire_id)
+    client.telephone = numero
+    journaliser(db, u.utilisateur_id, "TELEPHONE_CLIENT", compte.numero, {"telephone": masquer(numero) if numero else None})
     db.commit()
-    return {"compteDemo": numero}
+    return {"client": client.nom_affiche, "compte": compte.numero, "telephone": masquer(numero) if numero else None}
+
+
+class SmsTest(BaseModel):
+    telephone: str = Field(max_length=25)
 
 
 @routeur.post("/sms/test")
-def sms_test(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
-    """Envoie un SMS de test au numéro configuré, pour vérifier la chaîne avant une démonstration."""
-    c, service = config_sms(), ServiceNotification(db)
-    if not c["infobip"] or not c["numero"]:
-        raise HTTPException(409, "SMS réels non configurés : ajoutez INFOBIP_API_KEY, INFOBIP_BASE_URL et "
-                                 "SMS_NUMERO_DEMO dans le fichier .env, puis relancez l'API.")
-    if service.envois_du_jour() >= c["maxParJour"]:
-        raise HTTPException(429, f"Limite de {c['maxParJour']} SMS réels par jour atteinte.")
-    texte = texte_gsm("FraudSense : message de test. Les SMS réels fonctionnent.")
-    r = canal_sms(c).envoyer(c["numero"], texte)
-    db.add(S.EnvoiMessage(canal="SMS", fournisseur=r.fournisseur, destinataire=c["numeroMasque"], texte=texte,
+def sms_test(corps: SmsTest, u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
+    """Envoie un SMS de test, pour vérifier le service avant une démonstration."""
+    c = config_sms()
+    if not c["infobip"]:
+        raise HTTPException(409, "Service SMS non configuré : ajoutez INFOBIP_API_KEY et INFOBIP_BASE_URL dans le "
+                                 "fichier .env, puis relancez l'API.")
+    numero = normaliser_numero(corps.telephone)
+    if not numero:
+        raise HTTPException(422, "Numéro de téléphone invalide")
+    if ServiceNotification(db).envois_du_jour() >= c["maxParJour"]:
+        raise HTTPException(429, f"Quota de {c['maxParJour']} SMS par jour atteint.")
+    texte = texte_gsm("FraudSense : message de test. Le service SMS fonctionne.")
+    r = canal_sms(c).envoyer(numero, texte)
+    db.add(S.EnvoiMessage(canal="SMS", fournisseur=r.fournisseur, destinataire=masquer(numero), texte=texte,
                           statut=r.statut, reference=r.reference, erreur=r.erreur, envoye_le=datetime.now(),
                           envoye_par=u.utilisateur_id))
     journaliser(db, u.utilisateur_id, "SMS_TEST", None, {"statut": r.statut, "erreur": r.erreur})
     db.commit()
-    return {"statut": r.statut, "erreur": r.erreur, "destinataire": c["numeroMasque"]}
+    return {"statut": r.statut, "erreur": r.erreur, "destinataire": masquer(numero)}

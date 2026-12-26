@@ -11,6 +11,7 @@ from fraudsense.api.dependances import base, json_ok, lignes, page
 from fraudsense.api.securite import ANALYSTE, ANALYSTE_OU_RESPONSABLE
 from fraudsense.api.services.commun import STATUTS, agence_du_perimetre, libelles_regles
 from fraudsense.api.services.journal import journaliser
+from fraudsense.api.services.canaux import masquer
 from fraudsense.api.services.service_notification import ServiceNotification
 from fraudsense.db import schema as S
 
@@ -102,8 +103,10 @@ def dossier(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE_OU_RESPONSABLE),
     for n in v["notifications"]:
         n["envois"] = [e for e in envois if e["notification"] == n["id"]]
     service = ServiceNotification(db)
-    possible, raison = service.sms_reel_possible(db.get(S.Alerte, alerte_id))
-    v["sms"] = {"reelPossible": possible, "raison": raison, "compteDemo": service.compte_demo()}
+    alerte = db.get(S.Alerte, alerte_id)
+    possible, raison = service.sms_possible(alerte)
+    v["sms"] = {"possible": possible, "raison": raison, "telephone": masquer(service.telephone(alerte))
+                if service.telephone(alerte) else None}
     v["statutLibelle"] = STATUTS[v["statut"]]
     v["lectureSeule"] = u.role != "ANALYSTE"
     return v
@@ -111,7 +114,7 @@ def dossier(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE_OU_RESPONSABLE),
 
 @routeur.post("/{alerte_id}/notifier-client")
 def notifier_client(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE), db: Session = Depends(base)):
-    """Envoie (ou renvoie) au titulaire le SMS de l'alerte. Vrai SMS pour le compte de démonstration seulement."""
+    """Envoie (ou renvoie) au titulaire, sur son numéro de téléphone, le SMS de l'alerte."""
     a = _alerte(db, u, alerte_id)
     try:
         n, e = ServiceNotification(db).notifier_client(a, u.utilisateur_id)
