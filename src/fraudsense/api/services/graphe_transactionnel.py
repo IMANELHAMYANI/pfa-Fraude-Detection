@@ -46,6 +46,27 @@ class GrapheTransactionnel:
                             {"p": [numero(c) for c in ops["compte_id"].unique()]})
         return internes | {x for (x,) in r}
 
+    def _titulaires(self, noeuds: list[str]) -> dict[str, str]:
+        """Nom du titulaire de chaque compte de la banque présent dans le graphe."""
+        internes = [n for n in noeuds if n.startswith("MA")]
+        if not internes:
+            return {}
+        r = self.db.execute(text("SELECT c.numero, cl.nom_affiche FROM comptes c "
+                                 "JOIN clients cl ON cl.client_id = c.titulaire_id WHERE c.numero = ANY(:n)"),
+                            {"n": internes})
+        return dict(r.fetchall())
+
+    @staticmethod
+    def _libelles(n: str, type_noeud: str, titulaires: dict[str, str]) -> dict:
+        """Ce qu'on écrit sous un nœud : un nom lisible (libelle) et l'identifiant (sousLibelle)."""
+        if type_noeud == "especes":
+            return {"libelle": "Espèces retirées", "sousLibelle": f"par {n.split('|')[0]}"}
+        if n.startswith("MA"):
+            return {"libelle": titulaires.get(n, "Client de la banque"), "sousLibelle": n}
+        # Partenaire externe : « EXT-AB-41403269 » = compte 41403269 dans la banque AB (codes Berka)
+        _, banque, compte = (n.split("-", 2) + ["", ""])[:3] if n.startswith("EXT-") else ("", *n.split("-", 1))
+        return {"libelle": f"Banque externe {banque}" if banque else "Partenaire externe", "sousLibelle": f"Compte {compte or n}"}
+
     def voisinage(self, compte: int, profondeur: int = 2, debut=None, fin=None, montant_min: float = 0,
                   sans_recurrents: bool = False, sans_especes: bool = False, max_aretes: int = 250) -> dict:
         comptes, frontiere = {compte}, {compte}
@@ -65,8 +86,9 @@ class GrapheTransactionnel:
         g = G.sous_graphe(a, compte, profondeur=profondeur, max_aretes=max_aretes, debut=debut, fin=fin,
                           montant_min=montant_min, sans_recurrents=sans_recurrents, sans_especes=sans_especes)
         signales = set(ops.loc[ops["est_fraude"] == 1, "compte_id"].map(numero))
+        titulaires = self._titulaires([n for n, d in g.nodes(data=True) if d["type"] != "especes"])
         noeuds = [{"id": n, "type": "centre" if n == g.graph["centre"] else d["type"],
-                   "libelle": "Espèces" if d["type"] == "especes" else n,
+                   **self._libelles(n, d["type"], titulaires),
                    "compte": n if d["type"] == "interne" else None, "signale": n in signales}
                   for n, d in g.nodes(data=True)]
         aretes = [{"source": s, "cible": c, "nb": int(d["nb"]), "total": round(float(d["total"]), 2),

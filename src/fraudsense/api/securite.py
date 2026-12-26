@@ -9,9 +9,11 @@ import hmac
 import json
 import os
 import time
+from datetime import datetime
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from fraudsense.api.dependances import base
@@ -31,19 +33,22 @@ def _b64(octets: bytes) -> str:
 
 
 def creer_jeton(utilisateur_id: int) -> str:
-    charge = _b64(json.dumps({"uid": utilisateur_id, "exp": int(time.time()) + DUREE_S}).encode())
+    maintenant = time.time()
+    charge = _b64(json.dumps({"uid": utilisateur_id, "iat": round(maintenant, 3),
+                              "exp": int(maintenant) + DUREE_S}).encode())
     signature = _b64(hmac.new(CLE, charge.encode(), hashlib.sha256).digest())
     return f"{charge}.{signature}"
 
 
-def lire_jeton(jeton: str) -> int | None:
+def lire_jeton(jeton: str) -> tuple[int, float] | None:
+    """Renvoie (identifiant, date d'émission) si le jeton est authentique et non expiré."""
     try:
         charge, signature = jeton.split(".")
         attendu = _b64(hmac.new(CLE, charge.encode(), hashlib.sha256).digest())
         if not hmac.compare_digest(signature, attendu):
             return None
         donnees = json.loads(base64.urlsafe_b64decode(charge + "=" * (-len(charge) % 4)))
-        return donnees["uid"] if donnees["exp"] > time.time() else None
+        return (donnees["uid"], float(donnees.get("iat", 0))) if donnees["exp"] > time.time() else None
     except (ValueError, KeyError, json.JSONDecodeError):
         return None
 
@@ -56,10 +61,19 @@ def vue_utilisateur(u: S.Utilisateur) -> dict:
             "derniereConnexion": u.derniere_connexion.isoformat() if u.derniere_connexion else None}
 
 
+def _revoque(db: Session, uid: int, emis_le: float) -> bool:
+    """Un jeton émis avant la dernière déconnexion de l'utilisateur n'est plus valable (déconnexion réelle)."""
+    derniere = db.execute(text("SELECT max(horodatage) FROM journaux WHERE utilisateur_id = :u AND action = 'DECONNEXION'"),
+                          {"u": uid}).scalar()
+    return derniere is not None and datetime.fromtimestamp(emis_le) <= derniere
+
+
 def utilisateur_courant(cred: HTTPAuthorizationCredentials | None = Depends(porteur),
                         db: Session = Depends(base)) -> S.Utilisateur:
-    uid = lire_jeton(cred.credentials) if cred else None
-    u = db.get(S.Utilisateur, uid) if uid else None
+    lu = lire_jeton(cred.credentials) if cred else None
+    u = db.get(S.Utilisateur, lu[0]) if lu else None
+    if u and _revoque(db, u.utilisateur_id, lu[1]):
+        u = None
     if not u or not u.actif:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Authentification requise",
                             headers={"WWW-Authenticate": "Bearer"})

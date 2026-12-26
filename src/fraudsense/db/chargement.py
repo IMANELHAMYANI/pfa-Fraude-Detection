@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from sqlalchemy import text
 
 from fraudsense import config
+from fraudsense.data.noms import noms_fictifs
 from fraudsense.db import schema as S
 from fraudsense.db.connexion import moteur
 from fraudsense.db.securite import hacher
@@ -115,6 +116,7 @@ def charger(reinitialiser: bool = False) -> dict:
         copier(conn, "agences", agences[["agence_id", "district_id", "nom", "region", "habitants",
                                          "salaire_moyen_dh", "chomage_pct"]])
         cl = clients.drop_duplicates("client_id")
+        cl = cl.assign(nom_affiche=noms_fictifs(cl))       # Berka est anonyme : noms fictifs lisibles
         copier(conn, "clients", cl[["client_id", "nom_affiche", "agence_id", "date_naissance", "sexe"]]
                .assign(date_naissance=lambda d: d["date_naissance"].dt.date))
         copier(conn, "comptes", comptes[["compte_id", "numero", "agence_id", "titulaire_id", "date_ouverture",

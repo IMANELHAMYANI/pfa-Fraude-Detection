@@ -174,3 +174,21 @@ def test_verification_import(admin):
     mauvais = client.post("/api/admin/importations/verifier", files={"fichier": ("ops.txt", io.BytesIO(b"x"), "text/plain")},
                           headers=admin).json()
     assert not mauvais["valide"]
+
+
+def test_blocage_apres_echecs_et_mot_de_passe_oublie():
+    email = f"inconnu.{uuid.uuid4().hex[:6]}@fraudsense.demo"
+    codes = [client.post("/api/auth/connexion", json={"email": email, "motDePasse": "x"}).status_code for _ in range(6)]
+    assert codes[:5] == [401] * 5 and codes[5] == 429          # bloqué après 5 échecs
+    r1 = client.post("/api/auth/mot-de-passe-oublie", json={"email": email})
+    r2 = client.post("/api/auth/mot-de-passe-oublie", json={"email": "s.elidrissi@fraudsense.demo"})
+    assert r1.status_code == r2.status_code == 200
+    assert r1.json() == r2.json()                              # on ne révèle pas si le compte existe
+
+
+def test_deconnexion_revoque_le_jeton():
+    h = jeton("s.elidrissi@fraudsense.demo")
+    assert client.get("/api/auth/moi", headers=h).status_code == 200
+    assert client.post("/api/auth/deconnexion", headers=h).status_code == 200
+    assert client.get("/api/auth/moi", headers=h).status_code == 401      # le même jeton est refusé
+    assert client.get("/api/auth/moi", headers=jeton("s.elidrissi@fraudsense.demo")).status_code == 200
