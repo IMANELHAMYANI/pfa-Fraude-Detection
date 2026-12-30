@@ -105,11 +105,27 @@ export function Pager({ page, taille, total, onPage }) {
   )
 }
 
-/** Probabilité de fraude donnée par le modèle (0 à 1), affichée en pourcentage. */
-export function ScoreBar({ score, niveau }) {
+/** Une alerte déclenchée par les règles d'habitude et non par le modèle : son score reste sous le seuil. */
+export function parRegles(score, niveau, seuil) {
+  return niveau && niveau !== 'Normale' && seuil != null && score != null && score < seuil
+}
+
+/** Codes des règles d'un dossier ou d'une opération, lisibles : « S2 + S4 ». */
+export const codesRegles = (motifs) => (motifs || '').split(',').filter(Boolean).join(' + ')
+
+/** Probabilité de fraude donnée par le modèle (0 à 1), affichée en pourcentage. Quand l'alerte vient des
+ * règles d'habitude (score sous le seuil du modèle), on l'indique au lieu d'afficher un score trompeur. */
+export function ScoreBar({ score, niveau, motifs, seuil }) {
   if (score === null || score === undefined) return <span className="muted small">non évaluée</span>
   const color = NIVEAU_COULEUR[niveau] || 'var(--primary)'
   const pct = Math.round(score * 100)
+  if (parRegles(score, niveau, seuil) && codesRegles(motifs)) {
+    return (
+      <span className="par-regles" title={`Alerte déclenchée par les règles ${codesRegles(motifs)} : le score du modèle (${pct} %) reste sous son seuil (${Math.round(seuil * 100)} %).`}>
+        Règles {codesRegles(motifs)}
+      </span>
+    )
+  }
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 110 }}>
       <div className="bar-track" style={{ flex: 1 }}><div className="bar-fill" style={{ width: `${Math.max(pct, 2)}%`, background: color }} /></div>

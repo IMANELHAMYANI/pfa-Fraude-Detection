@@ -14,7 +14,9 @@ routeur = APIRouter(prefix="/api", tags=["Référentiel"])
 @routeur.get("/sante", tags=["Système"])
 def sante(db: Session = Depends(base)):
     n = db.execute(text("SELECT (SELECT count(*) FROM operations), (SELECT count(*) FROM alertes)")).one()
-    return {"statut": "ok", "operations": n[0], "alertes": n[1], "dateReference": date_reference().isoformat()}
+    seuils = db.get(S.Parametre, "seuils_moteur")
+    return {"statut": "ok", "operations": n[0], "alertes": n[1], "dateReference": date_reference().isoformat(),
+            "seuilModele": seuils.valeur.get("alerte") if seuils else None}
 
 
 @routeur.get("/agences")

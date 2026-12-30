@@ -86,7 +86,7 @@ export default function Login() {
       <aside className="login-side">
         <div className="login-brand">
           <div className="brand-logo"><ShieldCheck size={19} /></div>
-          <strong>FraudSense</strong>
+          <strong>FraudDetection</strong>
         </div>
         <div className="login-pitch">
           <h2>Chaque opération est comparée aux habitudes de son propre client.</h2>
@@ -99,7 +99,7 @@ export default function Login() {
       <main className="login-main">
         <div className="login-box">
           <div className="login-brand login-brand-mobile">
-            <div className="brand-logo"><ShieldCheck size={19} /></div><strong>FraudSense</strong>
+            <div className="brand-logo"><ShieldCheck size={19} /></div><strong>FraudDetection</strong>
           </div>
 
           <div className="login-cadre">

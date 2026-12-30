@@ -1,4 +1,4 @@
--- Schéma de la base FraudSense (généré depuis src/fraudsense/db/schema.py)
+-- Schéma de la base FraudDetection (généré depuis src/fraudsense/db/schema.py)
 
 CREATE TABLE agences (
 	agence_id VARCHAR(8) NOT NULL, 
@@ -10,6 +10,7 @@ CREATE TABLE agences (
 	chomage_pct FLOAT, 
 	PRIMARY KEY (agence_id)
 );
+
 
 CREATE TABLE modeles (
 	version VARCHAR(20) NOT NULL, 
@@ -24,6 +25,7 @@ CREATE TABLE modeles (
 	PRIMARY KEY (version)
 );
 
+
 CREATE TABLE regles (
 	code VARCHAR(4) NOT NULL, 
 	famille VARCHAR(1) NOT NULL, 
@@ -31,6 +33,7 @@ CREATE TABLE regles (
 	active BOOLEAN NOT NULL, 
 	PRIMARY KEY (code)
 );
+
 
 CREATE TABLE clients (
 	client_id SERIAL NOT NULL, 
@@ -42,6 +45,7 @@ CREATE TABLE clients (
 	PRIMARY KEY (client_id), 
 	FOREIGN KEY(agence_id) REFERENCES agences (agence_id)
 );
+
 
 CREATE TABLE utilisateurs (
 	utilisateur_id SERIAL NOT NULL, 
@@ -58,6 +62,7 @@ CREATE TABLE utilisateurs (
 	FOREIGN KEY(agence_id) REFERENCES agences (agence_id)
 );
 
+
 CREATE TABLE comptes (
 	compte_id SERIAL NOT NULL, 
 	numero VARCHAR(12) NOT NULL, 
@@ -69,10 +74,15 @@ CREATE TABLE comptes (
 	date_carte DATE, 
 	a_credit BOOLEAN NOT NULL, 
 	statut_credit VARCHAR(30), 
+	bloque BOOLEAN DEFAULT 'false' NOT NULL, 
+	bloque_le TIMESTAMP WITHOUT TIME ZONE, 
+	bloque_par INTEGER, 
+	motif_blocage VARCHAR(200), 
 	PRIMARY KEY (compte_id), 
 	UNIQUE (numero), 
 	FOREIGN KEY(agence_id) REFERENCES agences (agence_id), 
-	FOREIGN KEY(titulaire_id) REFERENCES clients (client_id)
+	FOREIGN KEY(titulaire_id) REFERENCES clients (client_id), 
+	FOREIGN KEY(bloque_par) REFERENCES utilisateurs (utilisateur_id)
 );
 
 CREATE INDEX ix_comptes_agence_id ON comptes (agence_id);
@@ -102,6 +112,7 @@ CREATE TABLE importations_transactions (
 	FOREIGN KEY(utilisateur_id) REFERENCES utilisateurs (utilisateur_id)
 );
 
+
 CREATE TABLE journaux (
 	journal_id BIGSERIAL NOT NULL, 
 	horodatage TIMESTAMP WITHOUT TIME ZONE DEFAULT now() NOT NULL, 
@@ -125,6 +136,7 @@ CREATE TABLE parametres (
 	FOREIGN KEY(modifie_par) REFERENCES utilisateurs (utilisateur_id)
 );
 
+
 CREATE TABLE acces_comptes (
 	client_id INTEGER NOT NULL, 
 	compte_id INTEGER NOT NULL, 
@@ -133,6 +145,7 @@ CREATE TABLE acces_comptes (
 	FOREIGN KEY(client_id) REFERENCES clients (client_id), 
 	FOREIGN KEY(compte_id) REFERENCES comptes (compte_id)
 );
+
 
 CREATE TABLE alertes (
 	alerte_id VARCHAR(12) NOT NULL, 
@@ -152,12 +165,9 @@ CREATE TABLE alertes (
 	FOREIGN KEY(analyste_id) REFERENCES utilisateurs (utilisateur_id)
 );
 
-CREATE INDEX ix_alertes_compte_id ON alertes (compte_id);
-
 CREATE INDEX ix_alertes_debut ON alertes (debut);
-
+CREATE INDEX ix_alertes_compte_id ON alertes (compte_id);
 CREATE INDEX ix_alertes_niveau ON alertes (niveau);
-
 CREATE INDEX ix_alertes_statut ON alertes (statut);
 
 CREATE TABLE attaques (
@@ -173,6 +183,7 @@ CREATE TABLE attaques (
 	FOREIGN KEY(victime_id) REFERENCES comptes (compte_id), 
 	FOREIGN KEY(mule_id) REFERENCES comptes (compte_id)
 );
+
 
 CREATE TABLE messages (
 	message_id BIGSERIAL NOT NULL, 
@@ -207,10 +218,8 @@ CREATE TABLE operations (
 );
 
 CREATE INDEX ix_operations_compte_horodatage ON operations (compte_id, horodatage);
-
-CREATE INDEX ix_operations_horodatage ON operations (horodatage);
-
 CREATE INDEX ix_operations_partenaire ON operations (compte_partenaire);
+CREATE INDEX ix_operations_horodatage ON operations (horodatage);
 
 CREATE TABLE alerte_operations (
 	alerte_id VARCHAR(12) NOT NULL, 
@@ -219,6 +228,7 @@ CREATE TABLE alerte_operations (
 	FOREIGN KEY(alerte_id) REFERENCES alertes (alerte_id), 
 	FOREIGN KEY(operation_id) REFERENCES operations (operation_id)
 );
+
 
 CREATE TABLE analyses_fraude (
 	analyse_id SERIAL NOT NULL, 
@@ -266,9 +276,8 @@ CREATE TABLE notifications (
 	FOREIGN KEY(client_id) REFERENCES clients (client_id)
 );
 
-CREATE INDEX ix_notifications_alerte_id ON notifications (alerte_id);
-
 CREATE INDEX ix_notifications_client_id ON notifications (client_id);
+CREATE INDEX ix_notifications_alerte_id ON notifications (alerte_id);
 
 CREATE TABLE predictions (
 	prediction_id BIGSERIAL NOT NULL, 
@@ -284,9 +293,8 @@ CREATE TABLE predictions (
 	FOREIGN KEY(modele_version) REFERENCES modeles (version)
 );
 
-CREATE INDEX ix_predictions_niveau ON predictions (niveau);
-
 CREATE INDEX ix_predictions_operation_id ON predictions (operation_id);
+CREATE INDEX ix_predictions_niveau ON predictions (niveau);
 
 CREATE TABLE verite_terrain (
 	operation_id VARCHAR(10) NOT NULL, 
@@ -296,6 +304,7 @@ CREATE TABLE verite_terrain (
 	PRIMARY KEY (operation_id), 
 	FOREIGN KEY(operation_id) REFERENCES operations (operation_id)
 );
+
 
 CREATE TABLE envois_messages (
 	envoi_id SERIAL NOT NULL, 

@@ -9,6 +9,7 @@ const DROITS = [
   ['Tableau de bord', true, true, 'son agence'],
   ['Consulter les alertes', true, false, 'son agence'],
   ['Traiter une alerte (prise en charge, décision, observation)', true, false, false],
+  ['Envoyer le SMS d\'une alerte au client', true, false, false],
   ['Rechercher les opérations et voir leur explication', true, false, false],
   ['Graphe transactionnel et analyse temporelle d\'un compte', true, false, false],
   ['Notifications envoyées aux clients', true, false, 'son agence'],
@@ -16,6 +17,7 @@ const DROITS = [
   ['Gérer les utilisateurs', false, true, false],
   ['Modèle, règles, seuils et simulation', false, true, false],
   ['Vérifier un fichier d\'opérations', false, true, false],
+  ['Numéros de téléphone des clients et service SMS', false, true, false],
   ['Journal d\'activité', false, true, false],
 ]
 const Cellule = ({ v }) => (v === true ? <Check size={16} color="var(--low)" /> : v === false ? <Minus size={16} color="var(--text-3)" /> : <span className="small">{v}</span>)

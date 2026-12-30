@@ -17,7 +17,10 @@ export default function AlerteListe({ base }) {
   const filtres = {
     statut: sp.get('statut') || '', niveau: sp.get('niveau') || '', agence: sp.get('agence') || '',
     debut: sp.get('debut') || '', fin: sp.get('fin') || '', tri: sp.get('tri') || 'date',
+    mes: sp.get('mes') || '', bloque: sp.get('bloque') || '', reponse: sp.get('reponse') || '',
   }
+  const FILTRES_SUIVI = { mes: 'Mes dossiers', bloque: 'Comptes bloqués', reponse: "Le client a répondu « ce n'est pas moi »" }
+  const suivis = Object.keys(FILTRES_SUIVI).filter((k) => filtres[k])
   const page = Number(sp.get('page') || 1)
   const maj = (k, v) => { const n = new URLSearchParams(sp); v ? n.set(k, v) : n.delete(k); if (k !== 'page') n.delete('page'); setSp(n, { replace: true }) }
   const params = { ...filtres, q: dq, page }
@@ -59,6 +62,13 @@ export default function AlerteListe({ base }) {
             <option value="date">Plus récentes</option><option value="score">Score décroissant</option><option value="montant">Montant décroissant</option>
           </select>
         </div>
+        {suivis.length > 0 && (
+          <div className="toolbar" style={{ paddingTop: 0 }}>
+            {suivis.map((k) => (
+              <button key={k} className="chip-filtre" onClick={() => maj(k, '')} title="Retirer ce filtre">{FILTRES_SUIVI[k]} ✕</button>
+            ))}
+          </div>
+        )}
         <AlertesTable base={base} params={params} pageSize={TAILLE} />
         {data && <Pager page={page} taille={TAILLE} total={data.total} onPage={(p) => maj('page', p)} />}
       </Card>

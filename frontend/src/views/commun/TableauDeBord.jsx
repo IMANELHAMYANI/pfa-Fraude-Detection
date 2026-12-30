@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { ArrowLeftRight, ShieldAlert, Clock, Banknote } from 'lucide-react'
-import { PageHeader, Card, KpiCard, DataTable, StatutBadge, ScoreBar, NiveauBadge, Motifs, Loading, ErrorBox, Tabs } from '../../components/ui'
+import { ArrowLeftRight, ShieldAlert, Clock, Banknote, MessageSquareWarning, Briefcase, Ban } from 'lucide-react'
+import { PageHeader, Card, KpiCard, DataTable, StatutBadge, ScoreBar, NiveauBadge, Motifs, Loading, ErrorBox, Tabs, Badge } from '../../components/ui'
 import { AlertsTrend, RiskDonut, HBar, VBar } from '../../components/charts'
 import { useApi } from '../../api/hooks'
 import { useAuth } from '../../context/AuthContext'
@@ -71,7 +71,7 @@ export function AlertesTable({ base, params, pageSize = 8 }) {
         { key: 'niveau', label: 'Niveau', render: (a) => <NiveauBadge niveau={a.niveau} /> },
         { key: 'compte', label: 'Compte', render: (a) => <span className="mono">{a.compte}</span> },
         { key: 'motifs', label: 'Règles', render: (a) => <Motifs motifs={a.motifs} regles={refs.regles} /> },
-        { key: 'score', label: 'Score', render: (a) => <ScoreBar score={a.score} niveau={a.niveau} /> },
+        { key: 'score', label: 'Score', render: (a) => <ScoreBar score={a.score} niveau={a.niveau} motifs={a.motifs} seuil={refs.seuilModele} /> },
         { key: 'montantTotal', label: 'Montant', align: 'right', render: (a) => <span className="num">{fmtMoney(a.montantTotal)}</span> },
         { key: 'agence', label: 'Agence', render: (a) => <span className="small">{agenceName(a.agence).replace('Agence ', '')}</span> },
         { key: 'debut', label: 'Date', render: (a) => fmtDate(a.debut) },
@@ -79,6 +79,67 @@ export function AlertesTable({ base, params, pageSize = 8 }) {
         { key: 'analyste', label: 'Analyste', render: (a) => (a.analyste ? userName(a.analyste) : <span className="muted">—</span>) },
       ].map((c) => ({ ...c, sortable: false }))}
     />
+  )
+}
+
+/** Une carte « à suivre » : un chiffre, une courte liste cliquable et un lien vers la liste complète. */
+function CarteSuivi({ icon: Icon, tone, titre, valeur, detail, lien, vide, children }) {
+  return (
+    <Card title={<span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}><Icon size={16} color={`var(--${tone})`} />{titre}</span>}
+      actions={lien && <Link to={lien} className="btn btn-sm">Voir</Link>}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, margin: '4px 0 10px' }}>
+        <b style={{ fontSize: 26, color: valeur ? `var(--${tone})` : 'var(--text-2)' }}>{fmtNum(valeur)}</b>
+        <span className="small muted">{detail}</span>
+      </div>
+      {valeur ? <div className="suivi-liste">{children}</div> : <div className="small muted">{vide}</div>}
+    </Card>
+  )
+}
+
+function LigneSuivi({ to, children }) {
+  return <Link to={to} className="suivi-ligne">{children}</Link>
+}
+
+/** Ce qui attend une action, quelle que soit la période : réponses des clients, dossiers en cours de
+ * l'analyste connecté, comptes bloqués. */
+export function ASuivre({ base }) {
+  const { role } = useAuth()
+  const { data: s } = useApi('/api/tableau-de-bord/a-suivre')
+  if (!s) return null
+  const analyste = role.key === 'analyste'
+  return (
+    <div className={`grid ${analyste ? 'g-3' : 'g-2'} mt`}>
+      <CarteSuivi icon={MessageSquareWarning} tone="high" titre="Réponses des clients"
+        valeur={s.reponses.contestees} detail={`« Ce n'est pas moi » · ${fmtNum(s.reponses.confirmees)} « c'est bien moi »`}
+        lien={`${base}/alertes?reponse=CONTESTE&statut=OUVERTE`} vide="Aucune réponse de client sur un dossier ouvert.">
+        {s.reponses.items.map((r) => (
+          <LigneSuivi key={r.id + r.reponduLe} to={`${base}/alertes/${r.id}`}>
+            <b className="mono">{r.id}</b><span className="ellipsis">{r.client}</span>
+            <Badge tone={r.reponse === 'CONTESTE' ? 'high' : 'low'}>{r.reponse === 'CONTESTE' ? "Ce n'est pas moi" : "C'est moi"}</Badge>
+          </LigneSuivi>
+        ))}
+      </CarteSuivi>
+      {analyste && (
+        <CarteSuivi icon={Briefcase} tone="primary" titre="Mes dossiers en cours"
+          valeur={s.mesDossiers.total} detail="pris en charge, à clôturer"
+          lien={`${base}/alertes?mes=1&statut=EN_COURS`} vide="Aucun dossier en cours : prenez-en un dans la liste ci-dessous.">
+          {s.mesDossiers.items.map((a) => (
+            <LigneSuivi key={a.id} to={`${base}/alertes/${a.id}`}>
+              <b className="mono">{a.id}</b><span className="ellipsis">{a.client}</span><NiveauBadge niveau={a.niveau} />
+            </LigneSuivi>
+          ))}
+        </CarteSuivi>
+      )}
+      <CarteSuivi icon={Ban} tone="high" titre="Comptes bloqués"
+        valeur={s.comptesBloques.total} detail="à débloquer après enquête"
+        lien={`${base}/alertes?bloque=1`} vide="Aucun compte bloqué.">
+        {s.comptesBloques.items.map((c) => (
+          <LigneSuivi key={c.compte} to={c.alerte ? `${base}/alertes/${c.alerte}` : `${base}/alertes?bloque=1`}>
+            <b className="mono">{c.compte}</b><span className="ellipsis">{c.client}</span><span className="small muted">{fmtDate(c.bloqueLe)}</span>
+          </LigneSuivi>
+        ))}
+      </CarteSuivi>
+    </div>
   )
 }
 
@@ -94,6 +155,7 @@ export default function TableauDeBord({ base, titre, sousTitre, actions }) {
       {!d ? !error && <Loading /> : (
         <>
           <Indicateurs d={d} base={base} />
+          <ASuivre base={base} />
           <Graphiques d={d} />
           <Card className="mt" pad={false} title="Dossiers nouveaux, par score décroissant"
             subtitle="Les alertes que personne n'a encore prises en charge"

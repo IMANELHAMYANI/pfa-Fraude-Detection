@@ -3,12 +3,14 @@ import { Network, Activity, FolderOpen } from 'lucide-react'
 import { PageHeader, Card, Loading, ErrorBox, Badge } from '../../components/ui'
 import { ScoreJauge, ExplicationShap, ContexteTemporel, ReglesDeclenchees } from '../../components/Explication'
 import { useApi } from '../../api/hooks'
+import { useAuth } from '../../context/AuthContext'
 import { fmtDate, fmtMoney, TYPES, CANAUX, NIVEAU_ACTION } from '../../utils/format'
 
 /** Détail d'une opération : données, prédiction du modèle, règles, explication SHAP, contexte temporel. */
 export default function TransactionDetail() {
   const { id } = useParams()
   const { data: t, error, reload } = useApi(`/api/transactions/${id}`)
+  const { refs } = useAuth()
   if (error) return <ErrorBox error={error} onRetry={reload} />
   if (!t) return <Loading />
   const evaluee = t.score !== null
@@ -37,7 +39,7 @@ export default function TransactionDetail() {
         <Card title="Évaluation du moteur" subtitle={evaluee ? `Modèle ${t.versionModele}` : undefined}>
           {evaluee ? (
             <>
-              <ScoreJauge score={t.score} niveau={t.niveau} />
+              <ScoreJauge score={t.score} niveau={t.niveau} motifs={t.motifs} seuil={refs.seuilModele} />
               <div className="notice t-info" style={{ marginTop: 14 }}><span><b>Action :</b> {NIVEAU_ACTION[t.niveau]}</span></div>
             </>
           ) : <div className="muted">Opération automatique (intérêts, frais, ordre permanent…) : elle n'est pas évaluée par le moteur.</div>}

@@ -1,4 +1,4 @@
-# Base de données de FraudSense : PostgreSQL 16 + Adminer (interface web pour consulter la base).
+# Base de données de FraudDetection : PostgreSQL 16 + Adminer (interface web pour consulter la base).
 # Lancement :  docker compose up -d      Arrêt :  docker compose down
 # Les identifiants viennent du fichier .env (copie de .env.example).
 services:

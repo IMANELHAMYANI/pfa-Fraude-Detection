@@ -29,8 +29,8 @@ export default function TableauDeBordAdmin() {
               {!actif ? <Loading /> : (
                 <dl className="kv" style={{ gridTemplateColumns: '1fr auto' }}>
                   <dt>Algorithme</dt><dd>{actif.algorithme} · {actif.version}</dd>
-                  <dt>Précision (test 2022)</dt><dd className="num">{fmtPct(actif.metriques['précision'])}</dd>
-                  <dt>Rappel (test 2022)</dt><dd className="num">{fmtPct(actif.metriques.rappel)}</dd>
+                  <dt>Précision (année de test)</dt><dd className="num">{fmtPct(actif.metriques['précision'])}</dd>
+                  <dt>Rappel (année de test)</dt><dd className="num">{fmtPct(actif.metriques.rappel)}</dd>
                   <dt>PR-AUC</dt><dd className="num">{actif.metriques['PR-AUC'].toFixed(3)}</dd>
                   <dt>Règles actives</dt><dd className="num">{modele.regles.filter((r) => r.active).length} / {modele.regles.length}</dd>
                 </dl>

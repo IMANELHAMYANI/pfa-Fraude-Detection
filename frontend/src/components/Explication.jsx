@@ -1,8 +1,8 @@
 import { NIVEAU_COULEUR, fmtMoney, fmtNum } from '../utils/format'
-import { RegleCode } from './ui'
+import { RegleCode, parRegles, codesRegles } from './ui'
 
 /** Jauge du score : probabilité de fraude (0 à 100 %), couleur du niveau décidé par le moteur. */
-export function ScoreJauge({ score, niveau, size = 210 }) {
+export function ScoreJauge({ score, niveau, motifs, seuil, size = 210 }) {
   const w = size, h = size * 0.62 + 14, cx = w / 2, cy = h - 26, r = size * 0.4
   const pt = (v) => { const a = Math.PI * (1 - v); return [cx + r * Math.cos(a), cy - r * Math.sin(a)] }
   const arc = (a, b) => { const [x1, y1] = pt(a), [x2, y2] = pt(b); return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}` }
@@ -21,6 +21,12 @@ export function ScoreJauge({ score, niveau, size = 210 }) {
       <div style={{ display: 'inline-block', padding: '4px 14px', borderRadius: 999, background: couleur, color: '#fff', fontWeight: 700, fontSize: 13 }}>
         {niveau}
       </div>
+      {parRegles(score, niveau, seuil) && codesRegles(motifs) && (
+        <div className="small" style={{ marginTop: 10, color: 'var(--text-2)' }}>
+          Alerte déclenchée par les règles <b>{codesRegles(motifs)}</b> : le score du modèle reste sous son seuil
+          ({Math.round(seuil * 100)} %).
+        </div>
+      )}
     </div>
   )
 }

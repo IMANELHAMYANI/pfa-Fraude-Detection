@@ -33,7 +33,7 @@ def agence_du_perimetre(u: S.Utilisateur) -> str | None:
 
 @lru_cache
 def date_reference(db_url: str = "") -> datetime:
-    """« Aujourd'hui » pour l'application : la date de la dernière opération des données (31/12/2022)."""
+    """« Aujourd'hui » pour l'application : la date de la dernière opération connue (26/12/2026, ou plus tard après un import)."""
     from fraudsense.db.connexion import moteur
     with moteur().connect() as c:
         return c.execute(text("SELECT max(horodatage) FROM operations")).scalar()

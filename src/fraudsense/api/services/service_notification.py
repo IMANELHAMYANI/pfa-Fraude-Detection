@@ -34,9 +34,9 @@ class ServiceNotification:
         n = S.Notification(
             alerte_id=alerte.alerte_id, client_id=self._titulaire(alerte.compte_id),
             type="ALERTE_URGENTE" if urgente else "DEMANDE_CONFIRMATION", canal="SMS" if urgente else "APPLICATION",
-            message=(f"FraudSense : opération inhabituelle de {montant} DH sur votre compte. Si vous n'êtes pas à "
+            message=(f"FraudDetection : opération inhabituelle de {montant} DH sur votre compte. Si vous n'êtes pas à "
                      "l'origine de cette opération, contactez immédiatement votre agence.") if urgente else
-                    f"FraudSense : nous avons remarqué une opération inhabituelle de {montant} DH. Est-ce bien vous ?",
+                    f"FraudDetection : nous avons remarqué une opération inhabituelle de {montant} DH. Est-ce bien vous ?",
             envoyee_le=datetime.now())
         self.db.add(n)
         return n
@@ -47,7 +47,7 @@ class ServiceNotification:
             return None
         n = S.Notification(alerte_id=alerte.alerte_id, client_id=self._titulaire(alerte.compte_id),
                            type="INFORMATION_DECISION", canal="SMS", envoyee_le=datetime.now(),
-                           message="FraudSense : la fraude signalée sur votre compte est confirmée. Votre compte est "
+                           message="FraudDetection : la fraude signalée sur votre compte est confirmée. Votre compte est "
                                    "sécurisé et votre agence vous contactera pour le remboursement.")
         self.db.add(n)
         self.db.flush()
@@ -116,9 +116,9 @@ class ServiceNotification:
         quand = f"le {alerte.debut:%d/%m} a {alerte.debut:%H:%M}"
         if n.type == "DEMANDE_CONFIRMATION":
             lien = f"{configuration()['urlPublique']}/#/r/{creer_jeton(n.notification_id)}"
-            texte = f"FraudSense : operation de {montant} DH {quand}. Est-ce bien vous ? Repondez ici : {lien}"
+            texte = f"FraudDetection : operation de {montant} DH {quand}. Est-ce bien vous ? Repondez ici : {lien}"
         elif n.type == "ALERTE_URGENTE":
-            texte = (f"FraudSense : operation inhabituelle de {montant} DH {quand}, bloquee par securite. "
+            texte = (f"FraudDetection : operation inhabituelle de {montant} DH {quand}, bloquee par securite. "
                      "Si ce n'est pas vous, appelez votre agence.")
         else:
             texte = n.message

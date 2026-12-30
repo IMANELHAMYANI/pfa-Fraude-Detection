@@ -82,7 +82,7 @@ OUTILS = {
         "Détail d'une opération", ("analyste", "responsable")),
     "regles_metier": (_outil("regles_metier", "Liste des règles métier du moteur (codes U, S, I) avec leur sens."),
                       "Règles métier", ("analyste", "responsable", "admin")),
-    "performances_modele": (_outil("performances_modele", "Modèle de détection en service et ses performances sur 2022."),
+    "performances_modele": (_outil("performances_modele", "Modèle de détection en service et ses performances sur l'année de test."),
                             "Performances du modèle", ("analyste", "responsable", "admin")),
     "classement_agences": (_outil("classement_agences", "Agences classées par nombre d'alertes ouvertes."),
                            "Classement des agences", ("analyste", "responsable", "admin")),
@@ -127,7 +127,7 @@ class AssistantLLM:
                      if self.base.agence else
                      "Il est administrateur : il configure la plateforme mais ne traite pas les dossiers d'alerte."
                      if self.role == "admin" else "Il est analyste fraude : il voit toutes les agences et traite les dossiers.")
-        return f"""Tu es l'assistant de FraudSense, plateforme de détection des fraudes d'une banque marocaine.
+        return f"""Tu es l'assistant de FraudDetection, plateforme de détection des fraudes d'une banque marocaine.
 Tu parles à {self.u.nom}. {perimetre}
 Aujourd'hui, pour l'application, nous sommes le {self.base.fin:%d/%m/%Y} (date des dernières données).
 

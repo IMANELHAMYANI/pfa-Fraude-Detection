@@ -30,7 +30,7 @@ export const NIVEAUX = ['Urgente', 'Investigation', 'Suspecte']
 export const NIVEAU_COULEUR = { Urgente: '#d3455e', Investigation: '#3d7cc9', Suspecte: '#cf8a1c', Normale: '#2f9573', 'Non évaluée': '#958faa' }
 export const niveauTone = (n) => ({ Urgente: 'high', Investigation: 'info', Suspecte: 'mid', Normale: 'low' }[n] || 'gray')
 export const NIVEAU_ACTION = {
-  Urgente: 'Client prévenu immédiatement (SMS), blocage proposé',
+  Urgente: 'SMS d\'urgence au client et blocage du compte recommandés',
   Suspecte: 'Le client reçoit « Est-ce bien vous ? »',
   Investigation: 'Analyste seul : le titulaire n\'est pas prévenu',
   Normale: 'Aucune action',

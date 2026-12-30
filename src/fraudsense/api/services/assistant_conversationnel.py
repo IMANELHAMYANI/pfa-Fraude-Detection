@@ -161,7 +161,7 @@ class AssistantConversationnel:
         m = self.db.execute(text("SELECT * FROM modeles WHERE actif")).mappings().first()
         met = m["metriques"]
         texte = (f"Modèle actif : {m['algorithme']} (version {m['version']}, ensemble « {m['ensemble']} », seuil "
-                 f"{m['seuil']:.3f}). Sur l'année de test 2022 : PR-AUC {met['PR-AUC']:.3f}, précision "
+                 f"{m['seuil']:.3f}). Sur l'année de test : PR-AUC {met['PR-AUC']:.3f}, précision "
                  f"{met['précision'] * 100:.1f} %, rappel {met['rappel'] * 100:.1f} %, "
                  f"{met['fausses alertes / 10 000']:.2f} fausses alertes pour 10 000 opérations.")
         return texte, {"type": "modele", "modele": dict(m)}

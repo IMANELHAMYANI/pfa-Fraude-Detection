@@ -28,6 +28,7 @@ from fraudsense import config
 from fraudsense.data.noms import noms_fictifs
 from fraudsense.db import schema as S
 from fraudsense.db.connexion import moteur
+from fraudsense.db.decaler_dates import CLE as CLE_DECALAGE, DECALAGE
 from fraudsense.db.securite import hacher
 
 MOT_DE_PASSE_DEMO = "demo1234"
@@ -105,6 +106,11 @@ def charger(reinitialiser: bool = False) -> dict:
 
     agences, clients, comptes = _lire("agences"), _lire("clients"), _lire("comptes")
     ops, scores, alertes, attaques = _lire("operations"), _lire("scores"), _lire("alertes"), _lire("attaques")
+    # Dates de démonstration récentes (voir decaler_dates) : 2017-2022 devient fin 2020 - décembre 2026
+    ops["horodatage"] += DECALAGE
+    attaques["horodatage"] += DECALAGE
+    alertes[["debut", "fin"]] += DECALAGE
+    comptes[["date_ouverture", "date_carte"]] += DECALAGE
     rng = np.random.default_rng(config.GRAINE)
     compte_par_clients = {}
 
@@ -147,6 +153,7 @@ def charger(reinitialiser: bool = False) -> dict:
         conn.execute(S.Parametre.__table__.insert(), [
             {"cle": "seuils_moteur", "valeur": moteur_cfg["seuils"]},
             {"cle": "fenetre_regroupement_h", "valeur": {"heures": 24}},
+            {"cle": CLE_DECALAGE, "valeur": {"jours": DECALAGE.days}},
         ])
         conn.execute(S.ModeleVersion.__table__.insert(), [{
             "version": "v1", "algorithme": "LightGBM", "ensemble": modele_cfg["ensemble"],
@@ -226,9 +233,9 @@ def charger(reinitialiser: bool = False) -> dict:
         notif["canal"] = np.where(urgente, "SMS", "APPLICATION")
         notif["message"] = np.where(
             urgente,
-            "FraudSense : opération inhabituelle de " + notif["montant_total"].map("{:,.2f}".format) +
+            "FraudDetection : opération inhabituelle de " + notif["montant_total"].map("{:,.2f}".format) +
             " DH sur votre compte. Si vous n'êtes pas à l'origine de cette opération, contactez immédiatement votre agence.",
-            "FraudSense : nous avons remarqué une opération inhabituelle de " + notif["montant_total"].map("{:,.2f}".format) +
+            "FraudDetection : nous avons remarqué une opération inhabituelle de " + notif["montant_total"].map("{:,.2f}".format) +
             " DH. Est-ce bien vous ?")
         notif["envoyee_le"] = notif["debut"] + pd.Timedelta(seconds=5)
         repondu = ancienne[notif.index] & notif["niveau"].eq("Suspecte")

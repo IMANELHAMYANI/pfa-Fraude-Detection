@@ -67,6 +67,11 @@ class Compte(Base):
     date_carte: Mapped[date | None] = mapped_column(Date)
     a_credit: Mapped[bool] = mapped_column(Boolean, default=False)
     statut_credit: Mapped[str | None] = mapped_column(String(30))
+    # Blocage décidé par un analyste sur une alerte : carte et opérations sortantes refusées
+    bloque: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    bloque_le: Mapped[datetime | None] = mapped_column(DateTime)
+    bloque_par: Mapped[int | None] = mapped_column(ForeignKey("utilisateurs.utilisateur_id"))
+    motif_blocage: Mapped[str | None] = mapped_column(String(200))
 
 
 class AccesCompte(Base):

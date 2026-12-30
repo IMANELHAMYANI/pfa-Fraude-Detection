@@ -1,5 +1,5 @@
 /**
- * Client HTTP de l'API FraudSense.
+ * Client HTTP de l'API FraudDetection.
  * En développement, Vite redirige /api vers http://localhost:8000 (voir vite.config.js).
  * Pour une autre adresse : créer un fichier .env avec VITE_API_URL=http://mon-serveur:8000
  */

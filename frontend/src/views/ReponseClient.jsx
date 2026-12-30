@@ -28,7 +28,7 @@ export default function ReponseClient() {
   const fait = resultat || vue?.reponse
   return (
     <div className="rc">
-      <header className="rc-head"><div className="brand-logo"><ShieldCheck size={18} /></div><strong>FraudSense</strong></header>
+      <header className="rc-head"><div className="brand-logo"><ShieldCheck size={18} /></div><strong>FraudDetection</strong></header>
       <main className="rc-card">
         {!vue && !erreur && <div className="rc-centre"><Loader2 className="spin" size={22} /></div>}
 
@@ -58,7 +58,7 @@ export default function ReponseClient() {
                 {envoi === 'CONTESTE' ? <Loader2 className="spin" size={18} /> : <X size={18} />}Non, ce n'est pas moi
               </button>
             </div>
-            <p className="rc-note">FraudSense ne vous demandera jamais votre code secret ni votre mot de passe.</p>
+            <p className="rc-note">FraudDetection ne vous demandera jamais votre code secret ni votre mot de passe.</p>
           </>
         )}
 

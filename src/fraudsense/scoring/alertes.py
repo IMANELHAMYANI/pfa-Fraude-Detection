@@ -41,9 +41,13 @@ def scorer(df: pd.DataFrame, artefact: dict) -> pd.Series:
     return pd.Series(artefact["modele"].predict_proba(x)[:, 1], index=df.index)
 
 
-def classer(df: pd.DataFrame, score: pd.Series, seuils: Seuils = Seuils()) -> pd.DataFrame:
-    """Niveau d'alerte et motifs de chaque opération."""
+def classer(df: pd.DataFrame, score: pd.Series, seuils: Seuils = Seuils(),
+            actives: set[str] | None = None) -> pd.DataFrame:
+    """Niveau d'alerte et motifs de chaque opération. ``actives`` : règles activées par l'administrateur
+    (toutes par défaut)."""
     regles = R.appliquer(df)
+    if actives is not None:
+        regles.loc[:, [c for c in regles.columns if c not in actives]] = False
     famille = {f: regles[[r.code for r in R.REGLES if r.famille == f]] for f in "USI"}
     debit = df["sens"].astype(str).eq("DEBIT")
     modele = score >= seuils.alerte

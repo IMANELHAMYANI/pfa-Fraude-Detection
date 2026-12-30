@@ -68,7 +68,7 @@ export default function Layout() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-logo"><Shield size={19} /></div>
-          <div><strong>FraudSense</strong><span>Espace {role.label.toLowerCase()}</span></div>
+          <div><strong>FraudDetection</strong><span>Espace {role.label.toLowerCase()}</span></div>
         </div>
         {agence && <div className="agence-chip"><Building size={14} />{agence.nom}</div>}
         <nav className="nav">

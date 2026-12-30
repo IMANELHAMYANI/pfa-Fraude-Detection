@@ -1,10 +1,13 @@
-# API FraudSense
+# API FraudDetection
 
 FastAPI + PostgreSQL. Code : `src/fraudsense/api/`. Documentation interactive : http://localhost:8000/docs
 
 ```powershell
 uvicorn fraudsense.api.main:app --reload --port 8000
 ```
+
+Au démarrage, l'API ajoute les colonnes manquantes (téléphone des clients, blocage des comptes) et avance une seule fois
+les dates des données de 208 semaines (`fraudsense.db.decaler_dates`).
 
 ## Organisation
 
@@ -26,6 +29,7 @@ uvicorn fraudsense.api.main:app --reload --port 8000
 | `POST /api/auth/mot-de-passe-oublie` | public | demande de réinitialisation, visible par l'administrateur (même réponse que le compte existe ou non) |
 | `GET /api/sante` | public | état de l'API et date de référence (31/12/2022) |
 | `GET /api/agences` · `/api/utilisateurs/annuaire` · `/api/regles` · `/api/libelles` | tous | référentiel |
+| `GET /api/tableau-de-bord/a-suivre` | analyste, responsable | réponses « ce n'est pas moi » sur des dossiers ouverts, dossiers en cours de l'analyste connecté, comptes bloqués |
 | `GET /api/tableau-de-bord?mois=12` | tous | indicateurs, alertes par niveau, statut, agence et mois, règles déclenchées |
 | `GET /api/transactions` | analyste | recherche filtrée (texte, type, canal, niveau, compte, période, montant) et paginée |
 | `GET /api/transactions/{id}` | analyste | détail, prédiction, règles déclenchées, explication SHAP |
@@ -33,6 +37,7 @@ uvicorn fraudsense.api.main:app --reload --port 8000
 | `GET /api/alertes/{id}` | analyste, responsable | dossier complet : opérations, explications, historique, analyses, notifications |
 | `PATCH /api/alertes/{id}` | analyste | prise en charge, confirmation ou rejet, commentaire ; si fraude confirmée, SMS automatique au client |
 | `POST /api/alertes/{id}/notifier-client` | analyste | envoie (ou renvoie) le SMS de l'alerte au numéro du titulaire |
+| `POST /api/alertes/{id}/bloquer` · `POST /api/alertes/{id}/debloquer` | analyste | bloque (ou débloque) la carte et les opérations sortantes du compte ; tracé dans l'historique et le journal ; un débit importé sur un compte bloqué est refusé |
 | `GET /api/comptes/{numero}` | analyste | fiche du compte |
 | `GET /api/comptes/{numero}/graphe` | analyste | sous-graphe filtrable (profondeur, période, montant, sans récurrents, sans espèces) |
 | `GET /api/comptes/{numero}/temporel` | analyste | habitudes, série mensuelle avec limite personnalisée, série journalière, heures, paiements récurrents |
@@ -45,7 +50,8 @@ uvicorn fraudsense.api.main:app --reload --port 8000
 | `GET /api/admin/journaux` | administrateur | journal d'activité |
 | `GET /api/admin/modele` · `PATCH /api/admin/regles/{code}` · `PUT /api/admin/parametres/seuils` | administrateur | modèle, règles, seuils |
 | `POST /api/admin/detection/simulation` | administrateur | « et si ? » : répartition des niveaux avec d'autres seuils ou règles |
-| `GET /api/admin/importations` · `POST /api/admin/importations/verifier` | administrateur | importations et contrôle qualité d'un CSV |
+| `GET /api/admin/importations` · `POST /api/admin/importations/verifier` | administrateur | historique ; contrôle qualité d'un CSV sans rien importer |
+| `POST /api/admin/importations` | administrateur | importe et analyse un CSV : soldes, virements reçus chez les bénéficiaires internes, variables temporelles et de graphe, score, règles actives, niveaux, explication SHAP, dossiers d'alerte (service `import_operations`) |
 | `GET /api/admin/sms` · `PUT /api/admin/clients/telephone` · `POST /api/admin/sms/test` | administrateur | service SMS, numéros de téléphone des clients, SMS de test, derniers envois |
 
 ## Règles de sécurité

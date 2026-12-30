@@ -58,7 +58,7 @@ export default function Transactions() {
                 { key: 'type', label: 'Type', render: (t) => <span className="small">{TYPES[t.type] || t.type}{t.recurrent && <span className="muted"> · récurrent</span>}</span> },
                 { key: 'montant', label: 'Montant', align: 'right', render: (t) => <span className="num" style={{ color: t.sens === 'CREDIT' ? 'var(--low)' : undefined }}>{t.sens === 'CREDIT' ? '+' : '−'}{fmtMoney(t.montant)}</span> },
                 { key: 'soldeApres', label: 'Solde après', align: 'right', render: (t) => <span className="num muted">{fmtMoney(t.soldeApres)}</span> },
-                { key: 'score', label: 'Score', render: (t) => <ScoreBar score={t.score} niveau={t.niveau} /> },
+                { key: 'score', label: 'Score', render: (t) => <ScoreBar score={t.score} niveau={t.niveau} motifs={t.motifs} seuil={refs.seuilModele} /> },
                 { key: 'niveau', label: 'Niveau', render: (t) => (t.niveau === 'Non évaluée' ? <span className="muted small">automatique</span> : <NiveauBadge niveau={t.niveau} />) },
                 { key: 'motifs', label: 'Règles', render: (t) => <Motifs motifs={t.motifs} regles={refs.regles} /> },
               ].map((c) => ({ ...c, sortable: false }))} />

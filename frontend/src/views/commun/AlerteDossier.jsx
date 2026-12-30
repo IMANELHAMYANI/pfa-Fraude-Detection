@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Network, Activity, Play, ShieldCheck, ShieldX, MessageSquarePlus, Smartphone, Lock, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, CircleDashed } from 'lucide-react'
-import { PageHeader, Card, NiveauBadge, StatutBadge, Motifs, Loading, ErrorBox, Modal, useToast, Badge } from '../../components/ui'
+import { Network, Activity, Play, ShieldCheck, ShieldX, MessageSquarePlus, Smartphone, Lock, Unlock, Ban, ChevronDown, ChevronRight, Send, CheckCircle2, XCircle, CircleDashed } from 'lucide-react'
+import { PageHeader, Card, NiveauBadge, StatutBadge, Motifs, Loading, ErrorBox, Modal, useToast, Badge, ScoreBar } from '../../components/ui'
 import { ScoreJauge, ExplicationShap, ContexteTemporel, ReglesDeclenchees } from '../../components/Explication'
 import { useApi } from '../../api/hooks'
 import { api } from '../../api/client'
@@ -11,7 +11,18 @@ import { fmtDate, fmtMoney, TYPES, STATUTS, TYPES_NOTIF, REPONSES, NIVEAU_ACTION
 const ORIGINE = { SYSTEME: 'Moteur de détection', ANALYSTE: 'Analyste', CLIENT: 'Client' }
 const COULEUR_STATUT = { NOUVELLE: 'var(--primary)', EN_COURS: 'var(--mid)', CONFIRMEE: 'var(--high)', REJETEE: 'var(--text-3)' }
 
-function Operation({ op, ouverte, basculer, regles }) {
+/** Titre d'une étape de l'historique : création, changement de statut, blocage, ajout d'opérations ou observation. */
+function titreEtape(h) {
+  if (!h.statutAvant) return STATUTS[h.statutApres]
+  if (h.statutAvant !== h.statutApres) return `${STATUTS[h.statutAvant]} → ${STATUTS[h.statutApres]}`
+  const c = h.commentaire || ''
+  if (c.startsWith('Carte et opérations sortantes bloquées')) return 'Compte bloqué'
+  if (c.startsWith('Compte débloqué')) return 'Compte débloqué'
+  if (h.origine === 'SYSTEME') return 'Dossier complété'
+  return 'Observation'
+}
+
+function Operation({ op, ouverte, basculer, regles, seuil }) {
   return (
     <>
       <tr className="clickable" onClick={basculer}>
@@ -23,7 +34,7 @@ function Operation({ op, ouverte, basculer, regles }) {
         <td className="right num muted">{fmtMoney(op.soldeAvant)}</td>
         <td className="mono small">{op.partenaire || '—'}</td>
         <td><NiveauBadge niveau={op.niveau} /></td>
-        <td className="num">{Math.round(op.score * 100)} %</td>
+        <td><ScoreBar score={op.score} niveau={op.niveau} motifs={op.motifs} seuil={seuil} /></td>
         <td><Motifs motifs={op.motifs} regles={regles} /></td>
       </tr>
       {ouverte && (
@@ -50,6 +61,7 @@ export default function AlerteDossier({ base }) {
   const [erreur, setErreur] = useState(null)
   const [toast, notifier] = useToast()
   const [envoiSms, setEnvoiSms] = useState(false)
+  const [blocage, setBlocage] = useState(null)   // 'BLOQUER' | 'DEBLOQUER'
 
   // Un vrai SMS « Est-ce bien vous ? » attend la réponse du client : on rafraîchit le dossier toutes les 5 s
   // pour voir la réponse arriver en direct pendant la démonstration.
@@ -82,6 +94,14 @@ export default function AlerteDossier({ base }) {
       reload()
     } catch (e) { notifier(e.message) } finally { setEnvoiSms(false) }
   }
+  const changerBlocage = async () => {
+    setEnCours(true); setErreur(null)
+    try {
+      const r = await api(`/api/alertes/${id}/${blocage === 'BLOQUER' ? 'bloquer' : 'debloquer'}`, { method: 'POST', body: { motif: commentaire || null } })
+      notifier(r.bloque ? `Compte ${r.compte} bloqué` : `Compte ${r.compte} débloqué`)
+      setBlocage(null); setCommentaire(''); reload()
+    } catch (e) { setErreur(e.message) } finally { setEnCours(false) }
+  }
   const ACTIONS = {
     CONFIRMEE: { titre: 'Confirmer la fraude', bouton: 'Confirmer la fraude', classe: 'btn-danger', aide: 'Le client sera informé par SMS que la fraude est confirmée et que son compte est sécurisé.' },
     REJETEE: { titre: 'Rejeter : fausse alerte', bouton: 'Rejeter l\'alerte', classe: 'btn-primary', aide: 'Le dossier sera clôturé comme fausse alerte.' },
@@ -100,7 +120,7 @@ export default function AlerteDossier({ base }) {
 
       <div className="grid g-3">
         <Card title="Évaluation du moteur">
-          <ScoreJauge score={a.score} niveau={a.niveau} />
+          <ScoreJauge score={a.score} niveau={a.niveau} motifs={a.motifs} seuil={refs.seuilModele} />
           <div className="notice t-info" style={{ marginTop: 14 }}><span><b>Action prévue :</b> {NIVEAU_ACTION[a.niveau]}</span></div>
         </Card>
         <Card title="Règles métier déclenchées" subtitle="Sur l'ensemble des opérations du dossier"><ReglesDeclenchees regles={a.regles} /></Card>
@@ -119,6 +139,18 @@ export default function AlerteDossier({ base }) {
               <button className="btn" onClick={() => setAction('COMMENTAIRE')}><MessageSquarePlus size={14} />Observation</button>
             </div>
           )}
+          {a.blocage?.bloque && (
+            <div className="bloque-bar">
+              <Ban size={16} />
+              <span style={{ flex: 1, minWidth: 170 }}><b>Compte bloqué</b> le {fmtDate(a.blocage.le)}{a.blocage.par ? ` par ${a.blocage.par}` : ''} : carte et opérations sortantes refusées.</span>
+              {analyste && <button className="btn btn-sm" onClick={() => setBlocage('DEBLOQUER')}><Unlock size={14} />Débloquer</button>}
+            </div>
+          )}
+          {analyste && !a.blocage?.bloque && !cloture && (
+            <button className={`btn ${a.niveau === 'Urgente' ? 'btn-danger' : ''}`} style={{ marginTop: 12, width: '100%', justifyContent: 'center' }} onClick={() => setBlocage('BLOQUER')}>
+              <Ban size={14} />Bloquer la carte et le compte
+            </button>
+          )}
           {!analyste && <div className="notice t-gray" style={{ marginTop: 14 }}><Lock size={15} /><span>Seuls les analystes traitent les dossiers.</span></div>}
         </Card>
       </div>
@@ -129,7 +161,7 @@ export default function AlerteDossier({ base }) {
             <thead><tr><th /><th>Opération</th><th>Date</th><th>Type</th><th className="right">Montant</th><th className="right">Solde avant</th><th>Partenaire</th><th>Niveau</th><th>Score</th><th>Règles</th></tr></thead>
             <tbody>
               {a.operations.map((op, i) => (
-                <Operation key={op.id} op={op} regles={refs.regles} ouverte={ouvertes.has(i)}
+                <Operation key={op.id} op={op} regles={refs.regles} seuil={refs.seuilModele} ouverte={ouvertes.has(i)}
                   basculer={() => setOuvertes((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n })} />
               ))}
             </tbody>
@@ -143,7 +175,7 @@ export default function AlerteDossier({ base }) {
             {a.historique.map((h, i) => (
               <li key={i}>
                 <span className="tdot" style={{ background: COULEUR_STATUT[h.statutApres] }} />
-                <div><b>{!h.statutAvant ? STATUTS[h.statutApres] : h.statutAvant === h.statutApres ? 'Observation' : `${STATUTS[h.statutAvant]} → ${STATUTS[h.statutApres]}`}</b>
+                <div><b>{titreEtape(h)}</b>
                   {' '}<Badge tone="gray" dot={false}>{ORIGINE[h.origine]}{h.auteur ? ` · ${h.auteur}` : ''}</Badge></div>
                 {h.commentaire && <div className="small" style={{ marginTop: 2 }}>{h.commentaire}</div>}
                 <div className="tmeta">{fmtDate(h.date)}</div>
@@ -201,6 +233,20 @@ export default function AlerteDossier({ base }) {
               onClick={() => envoyer(action === 'COMMENTAIRE' ? null : action)}>{ACTIONS[action].bouton}</button></>}>
           <p className="small muted" style={{ marginTop: 0 }}>{ACTIONS[action].aide}</p>
           <textarea className="textarea" placeholder="Justification (enregistrée dans l'historique et l'analyse)" value={commentaire} onChange={(e) => setCommentaire(e.target.value)} />
+          {erreur && <div className="notice t-high" style={{ marginTop: 10 }}>{erreur}</div>}
+        </Modal>
+      )}
+      {blocage && (
+        <Modal title={blocage === 'BLOQUER' ? 'Bloquer la carte et le compte' : 'Débloquer le compte'} onClose={() => setBlocage(null)}
+          footer={<><button className="btn" onClick={() => setBlocage(null)}>Annuler</button>
+            <button className={`btn ${blocage === 'BLOQUER' ? 'btn-danger' : 'btn-primary'}`} disabled={enCours} onClick={changerBlocage}>
+              {blocage === 'BLOQUER' ? 'Bloquer' : 'Débloquer'}</button></>}>
+          <p className="small muted" style={{ marginTop: 0 }}>
+            {blocage === 'BLOQUER'
+              ? `La carte et toutes les opérations sortantes du compte ${a.compte} seront refusées jusqu'au déblocage. L'action est tracée dans l'historique du dossier et le journal.`
+              : `Les opérations sortantes du compte ${a.compte} seront de nouveau acceptées.`}
+          </p>
+          <textarea className="textarea" placeholder="Motif (facultatif, enregistré dans l'historique)" value={commentaire} onChange={(e) => setCommentaire(e.target.value)} />
           {erreur && <div className="notice t-high" style={{ marginTop: 10 }}>{erreur}</div>}
         </Modal>
       )}

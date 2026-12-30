@@ -6,6 +6,8 @@ touchent : on peut les relancer autant de fois que l'on veut.
 """
 import io
 import json
+import os
+from datetime import timedelta
 import re
 import uuid
 
@@ -16,6 +18,8 @@ from sqlalchemy import text
 from fraudsense.api.main import app
 from fraudsense.db.connexion import moteur
 
+# la suite enchaîne des centaines de requêtes en quelques secondes : pas de limite globale pendant les tests
+os.environ.setdefault("LIMITE_REQUETES_MINUTE", "100000")
 client = TestClient(app)
 MDP = "demo1234"
 
@@ -43,7 +47,7 @@ def responsable():
 
 def test_sante():
     r = client.get("/api/sante").json()
-    assert r["statut"] == "ok" and r["operations"] > 1_000_000 and r["dateReference"].startswith("2022-12-31")
+    assert r["statut"] == "ok" and r["operations"] > 1_000_000 and r["dateReference"] >= "2026-12-26" and r["seuilModele"] > 0
 
 
 def test_connexion_refusee_et_jeton_falsifie():
@@ -175,14 +179,18 @@ def test_admin_utilisateurs_et_simulation(admin):
 
 
 def test_verification_import(admin):
-    csv = "compte,horodatage,type_operation,montant\nMA00000001,2022-12-30 10:00,VIREMENT_EMIS,500\n" \
-          "MA99999999,2022-12-30 11:00,VIREMENT_EMIS,-3\n"
+    with moteur().connect() as c:
+        avant = c.execute(text("SELECT coalesce(max(importation_id), 0) FROM importations_transactions")).scalar()
+    csv = "compte,horodatage,type_operation,montant\nMA00000001,2026-12-30 10:00,VIREMENT_EMIS,500\n" \
+          "MA99999999,2026-12-30 11:00,VIREMENT_EMIS,-3\n"
     r = client.post("/api/admin/importations/verifier", files={"fichier": ("ops.csv", io.BytesIO(csv.encode()), "text/csv")},
                     headers=admin).json()
     assert r["valide"] and r["lignes"] == 2 and r["rejetees"] == 1
     mauvais = client.post("/api/admin/importations/verifier", files={"fichier": ("ops.txt", io.BytesIO(b"x"), "text/plain")},
                           headers=admin).json()
     assert not mauvais["valide"]
+    with moteur().begin() as c:     # la vérification de test ne reste pas dans l'historique des importations
+        c.execute(text("DELETE FROM importations_transactions WHERE importation_id > :i"), {"i": avant})
 
 
 def test_blocage_apres_echecs_et_mot_de_passe_oublie():
@@ -387,3 +395,89 @@ def test_limitation_des_requetes(monkeypatch):
     assert codes == [200, 200, 200, 429]
     r = c2.get("/api/public/ping")
     assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
+
+
+def _nettoyer_import(avant_alerte: str, avant_op: str | None, importation_min: int):
+    """Supprime tout ce qu'un test d'import a créé : la base de démonstration reste intacte."""
+    from fraudsense.api.services.commun import date_reference
+    with moteur().begin() as c:
+        p = {"a": avant_alerte, "o": avant_op or "I0000000", "i": importation_min}
+        c.execute(text("DELETE FROM alerte_operations WHERE operation_id > :o AND operation_id LIKE 'I%'"), p)
+        for t in ("historique_alertes", "notifications", "analyses_fraude"):
+            c.execute(text(f"DELETE FROM {t} WHERE alerte_id > :a"), p)
+        c.execute(text("DELETE FROM alertes WHERE alerte_id > :a"), p)
+        c.execute(text("DELETE FROM predictions WHERE operation_id > :o AND operation_id LIKE 'I%'"), p)
+        c.execute(text("DELETE FROM operations WHERE operation_id > :o AND operation_id LIKE 'I%'"), p)
+        c.execute(text("DELETE FROM importations_transactions WHERE importation_id > :i"), p)
+    date_reference.cache_clear()
+
+
+def test_import_analyse_et_cree_des_alertes():
+    """Un fichier importé est réellement analysé : l'attaque produit un dossier Urgente chez l'analyste,
+    les opérations normales restent normales, et un débit sur un compte bloqué est refusé."""
+    admin, analyste = jeton("y.alaoui@fraudsense.demo"), jeton("s.elidrissi@fraudsense.demo")   # jetons neufs
+    with moteur().connect() as c:
+        avant_alerte = c.execute(text("SELECT max(alerte_id) FROM alertes")).scalar()
+        avant_op = c.execute(text("SELECT max(operation_id) FROM operations WHERE operation_id LIKE 'I%'")).scalar()
+        avant_imp = c.execute(text("SELECT coalesce(max(importation_id), 0) FROM importations_transactions")).scalar()
+        derniere = c.execute(text("SELECT max(horodatage) FROM operations")).scalar()
+        # le compte de la victime a peut-être été bloqué pendant une démonstration : état sauvegardé puis restauré
+        etat = c.execute(text("SELECT bloque, bloque_le, bloque_par, motif_blocage FROM comptes "
+                              "WHERE numero = 'MA00000033'")).mappings().one()
+    with moteur().begin() as c:
+        c.execute(text("UPDATE comptes SET bloque = false WHERE numero = 'MA00000033'"))
+    jour = (derniere + timedelta(days=2)).strftime("%Y-%m-%d")   # > 24 h : toujours un nouveau dossier
+    csv = ("compte,horodatage,type_operation,montant,compte_partenaire\n"
+           f"MA00002598,{jour} 09:12,DEPOT_ESPECES,3200,\n"
+           f"MA00000033,{jour} 14:02,VIREMENT_EMIS,36000,MA00011691\n"
+           f"MA00000033,{jour} 14:09,VIREMENT_EMIS,12000,MA00011691\n")
+    fichier = lambda: {"fichier": ("demo.csv", io.BytesIO(csv.encode()), "text/csv")}
+    try:
+        r = client.post("/api/admin/importations", files=fichier(), headers=admin).json()
+        assert r["valide"] and r["statut"] == "TERMINEE" and r["acceptees"] == 3
+        a = r["analyse"]
+        assert a["virementsRecusCrees"] == 2 and a["niveaux"].get("Normale", 0) >= 1
+        urgentes = [x for x in a["alertesCreees"] if x["compte"] == "MA00000033"]
+        assert urgentes and urgentes[0]["niveau"] == "Urgente"
+        rep = client.get(f"/api/alertes/{urgentes[0]['alerte']}", headers=analyste)
+        assert rep.status_code == 200, rep.text
+        dossier = rep.json()
+        assert dossier["statut"] == "NOUVELLE" and dossier["operations"][0]["explication"]["contributions"]
+        assert any("import" in (h["commentaire"] or "") for h in dossier["historique"])
+        assert client.get("/api/sante").json()["dateReference"].startswith(jour)
+
+        # Blocage du compte depuis le dossier, puis débit refusé à l'import suivant
+        b = client.post(f"/api/alertes/{urgentes[0]['alerte']}/bloquer", json={"motif": "Test"}, headers=analyste)
+        assert b.status_code == 200 and b.json()["bloque"]
+        assert client.post(f"/api/alertes/{urgentes[0]['alerte']}/bloquer", json={}, headers=analyste).status_code == 409
+        dossier = client.get(f"/api/alertes/{urgentes[0]['alerte']}", headers=analyste).json()
+        assert dossier["blocage"]["bloque"] and any("bloquées" in (h["commentaire"] or "") for h in dossier["historique"])
+        csv = ("compte,horodatage,type_operation,montant\n"
+               f"MA00000033,{jour} 18:00,RETRAIT_ESPECES,300\nMA00000033,{jour} 18:05,DEPOT_ESPECES,100\n")
+        v = client.post("/api/admin/importations/verifier", files=fichier(), headers=admin).json()
+        assert v["acceptees"] == 1 and any("bloqué" in x for x in v["avertissements"])
+        assert client.post(f"/api/alertes/{urgentes[0]['alerte']}/debloquer", json={}, headers=analyste).json()["bloque"] is False
+        assert client.post(f"/api/alertes/{urgentes[0]['alerte']}/bloquer", json={}, headers=admin).status_code == 403
+    finally:
+        with moteur().begin() as c:
+            c.execute(text("UPDATE comptes SET bloque = :bloque, bloque_le = :bloque_le, bloque_par = :bloque_par, "
+                           "motif_blocage = :motif_blocage WHERE numero = 'MA00000033'"), dict(etat))
+            c.execute(text("DELETE FROM journaux WHERE action IN ('BLOCAGE_COMPTE', 'DEBLOCAGE_COMPTE') "
+                           "AND details->>'alerte' > :a"), {"a": avant_alerte})
+        _nettoyer_import(avant_alerte, avant_op, avant_imp)
+
+
+def test_a_suivre_et_filtres_de_liste():
+    """Cartes « à suivre » du tableau de bord et filtres de liste correspondants."""
+    analyste, responsable = jeton("s.elidrissi@fraudsense.demo"), jeton("s.bennani@fraudsense.demo")
+    r = client.get("/api/tableau-de-bord/a-suivre", headers=analyste)
+    assert r.status_code == 200
+    s = r.json()
+    assert set(s) == {"reponses", "mesDossiers", "comptesBloques"}
+    assert s["mesDossiers"]["total"] == client.get("/api/alertes", params={"mes": True, "statut": "EN_COURS"},
+                                                   headers=analyste).json()["total"]
+    assert all(x["statut"] == "EN_COURS" for x in s["mesDossiers"]["items"])
+    assert client.get("/api/alertes", params={"reponse": "CONTESTE"}, headers=analyste).status_code == 200
+    assert client.get("/api/alertes", params={"bloque": True}, headers=analyste).status_code == 200
+    # le responsable ne voit que son agence et n'a pas de dossiers à lui
+    assert client.get("/api/tableau-de-bord/a-suivre", headers=responsable).json()["mesDossiers"]["total"] == 0

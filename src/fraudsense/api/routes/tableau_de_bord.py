@@ -15,7 +15,7 @@ routeur = APIRouter(prefix="/api", tags=["Tableau de bord"])
 
 @routeur.get("/tableau-de-bord")
 def tableau_de_bord(mois: int = Query(12, ge=1, le=72), u: S.Utilisateur = Depends(TOUS), db: Session = Depends(base)):
-    """Indicateurs sur les ``mois`` derniers mois avant la date de référence (31/12/2022)."""
+    """Indicateurs sur les ``mois`` derniers mois avant la date de référence (dernière opération connue)."""
     fin = date_reference()
     p = {"agence": agence_du_perimetre(u), "depuis": fin - timedelta(days=30.44 * mois)}
     filtre = "(CAST(:agence AS text) IS NULL OR c.agence_id = :agence)"
@@ -64,3 +64,39 @@ def tableau_de_bord(mois: int = Query(12, ge=1, le=72), u: S.Utilisateur = Depen
     return json_ok({"dateReference": fin, "depuis": p["depuis"], "kpi": dict(kpi),
                     "alertesParNiveau": par("niveau"), "alertesParStatut": par("statut"), "alertesParAgence": agences,
                     "serieAlertes": serie, "reglesDeclenchees": regles, "operationsParCanal": canaux})
+
+
+GRAVITE = "CASE a.niveau WHEN 'Urgente' THEN 0 WHEN 'Investigation' THEN 1 ELSE 2 END"
+
+
+@routeur.get("/tableau-de-bord/a-suivre")
+def a_suivre(u: S.Utilisateur = Depends(TOUS), db: Session = Depends(base)):
+    """Ce qui attend une action, indépendamment de la période : réponses « ce n'est pas moi » sur des dossiers
+    ouverts, dossiers pris en charge par l'utilisateur connecté et comptes actuellement bloqués."""
+    p = {"agence": agence_du_perimetre(u), "moi": u.utilisateur_id}
+    filtre = "(CAST(:agence AS text) IS NULL OR c.agence_id = :agence)"
+    base_alerte = """a.alerte_id AS id, a.niveau, a.statut, a.montant_total AS "montantTotal", c.numero AS compte,
+                     cl.nom_affiche AS client"""
+    jointure = "FROM alertes a JOIN comptes c USING (compte_id) JOIN clients cl ON cl.client_id = c.titulaire_id"
+
+    reponses = lignes(db.execute(text(f"""
+        SELECT {base_alerte}, n.reponse, n.repondue_le AS "reponduLe"
+        {jointure} JOIN notifications n ON n.alerte_id = a.alerte_id
+        WHERE {filtre} AND n.reponse IS NOT NULL AND a.statut IN ('NOUVELLE', 'EN_COURS')
+        ORDER BY (n.reponse = 'CONTESTE') DESC, n.repondue_le DESC"""), p))
+    mes = lignes(db.execute(text(f"""
+        SELECT {base_alerte}, a.debut {jointure}
+        WHERE {filtre} AND a.analyste_id = :moi AND a.statut = 'EN_COURS'
+        ORDER BY {GRAVITE}, a.debut DESC"""), p))
+    bloques = lignes(db.execute(text(f"""
+        SELECT c.numero AS compte, cl.nom_affiche AS client, c.bloque_le AS "bloqueLe", u.nom AS par,
+               (SELECT a.alerte_id FROM alertes a WHERE a.compte_id = c.compte_id ORDER BY a.fin DESC LIMIT 1) AS alerte
+        FROM comptes c JOIN clients cl ON cl.client_id = c.titulaire_id
+             LEFT JOIN utilisateurs u ON u.utilisateur_id = c.bloque_par
+        WHERE {filtre} AND c.bloque ORDER BY c.bloque_le DESC"""), p))
+    return json_ok({
+        "reponses": {"contestees": sum(r["reponse"] == "CONTESTE" for r in reponses),
+                     "confirmees": sum(r["reponse"] == "CONFIRME" for r in reponses), "items": reponses[:4]},
+        "mesDossiers": {"total": len(mes), "items": mes[:4]},
+        "comptesBloques": {"total": len(bloques), "items": bloques[:4]},
+    })

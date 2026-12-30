@@ -29,9 +29,20 @@ def lister(statut: Literal["NOUVELLE", "EN_COURS", "CONFIRMEE", "REJETEE", "OUVE
            niveau: Literal["Urgente", "Investigation", "Suspecte"] | None = None, agence: str | None = None,
            q: str | None = None, debut: str | None = None, fin: str | None = None,
            tri: Literal["date", "score", "montant"] = "date",
+           mes: bool = False, bloque: bool = False, reponse: Literal["CONTESTE", "CONFIRME"] | None = None,
            numero: int = Query(1, alias="page", ge=1), taille: int = Query(20, ge=1, le=200),
            u: S.Utilisateur = Depends(ANALYSTE_OU_RESPONSABLE), db: Session = Depends(base)):
+    """``mes`` : dossiers pris en charge par l'utilisateur connecté ; ``bloque`` : comptes actuellement bloqués ;
+    ``reponse`` : dossiers dont le client a répondu (CONTESTE = « ce n'est pas moi »)."""
     conditions, p = [PERIMETRE], {"perimetre": agence_du_perimetre(u)}
+    if mes:
+        conditions.append("a.analyste_id = :moi")
+        p["moi"] = u.utilisateur_id
+    if bloque:
+        conditions.append("c.bloque")
+    if reponse:
+        conditions.append("EXISTS (SELECT 1 FROM notifications n WHERE n.alerte_id = a.alerte_id AND n.reponse = :reponse)")
+        p["reponse"] = reponse
     if statut == "OUVERTE":
         conditions.append("a.statut IN ('NOUVELLE', 'EN_COURS')")
     elif statut:
@@ -107,9 +118,51 @@ def dossier(alerte_id: str, u: S.Utilisateur = Depends(ANALYSTE_OU_RESPONSABLE),
     possible, raison = service.sms_possible(alerte)
     v["sms"] = {"possible": possible, "raison": raison, "telephone": masquer(service.telephone(alerte))
                 if service.telephone(alerte) else None}
+    compte = db.get(S.Compte, alerte.compte_id)
+    bloqueur = db.get(S.Utilisateur, compte.bloque_par) if compte.bloque_par else None
+    v["blocage"] = {"bloque": bool(compte.bloque), "le": compte.bloque_le, "motif": compte.motif_blocage,
+                    "par": bloqueur.nom if bloqueur else None}
     v["statutLibelle"] = STATUTS[v["statut"]]
     v["lectureSeule"] = u.role != "ANALYSTE"
-    return v
+    return json_ok(v)
+
+
+class Blocage(BaseModel):
+    motif: str | None = Field(None, max_length=200)
+
+
+def _changer_blocage(alerte_id: str, bloquer: bool, corps: Blocage, u: S.Utilisateur, db: Session):
+    a = _alerte(db, u, alerte_id)
+    c = db.get(S.Compte, a.compte_id)
+    if bool(c.bloque) == bloquer:
+        raise HTTPException(409, "Le compte est déjà bloqué." if bloquer else "Le compte n'est pas bloqué.")
+    if bloquer and a.statut not in ("NOUVELLE", "EN_COURS"):
+        raise HTTPException(409, "Le dossier est clôturé : le blocage se décide pendant le traitement.")
+    maintenant = datetime.now()
+    motif = (corps.motif or "").strip() or None
+    c.bloque, c.bloque_le, c.bloque_par = bloquer, maintenant if bloquer else None, u.utilisateur_id if bloquer else None
+    c.motif_blocage = (motif or f"Blocage décidé sur l'alerte {alerte_id}") if bloquer else None
+    action = "Carte et opérations sortantes bloquées" if bloquer else "Compte débloqué"
+    db.add(S.HistoriqueAlerte(alerte_id=alerte_id, statut_avant=a.statut, statut_apres=a.statut, origine="ANALYSTE",
+                              utilisateur_id=u.utilisateur_id, horodatage=maintenant,
+                              commentaire=f"{action} (compte {c.numero})." + (f" Motif : {motif}" if motif else "")))
+    journaliser(db, u.utilisateur_id, "BLOCAGE_COMPTE" if bloquer else "DEBLOCAGE_COMPTE", c.numero,
+                {"alerte": alerte_id, "motif": motif})
+    db.commit()
+    return {"bloque": bloquer, "compte": c.numero, "le": c.bloque_le}
+
+
+@routeur.post("/{alerte_id}/bloquer")
+def bloquer(alerte_id: str, corps: Blocage = Blocage(), u: S.Utilisateur = Depends(ANALYSTE),
+            db: Session = Depends(base)):
+    """Bloque la carte et les opérations sortantes du compte de l'alerte : les débits importés ensuite sont refusés."""
+    return _changer_blocage(alerte_id, True, corps, u, db)
+
+
+@routeur.post("/{alerte_id}/debloquer")
+def debloquer(alerte_id: str, corps: Blocage = Blocage(), u: S.Utilisateur = Depends(ANALYSTE),
+              db: Session = Depends(base)):
+    return _changer_blocage(alerte_id, False, corps, u, db)
 
 
 @routeur.post("/{alerte_id}/notifier-client")

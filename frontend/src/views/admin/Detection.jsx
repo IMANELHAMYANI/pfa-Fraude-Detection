@@ -8,7 +8,7 @@ import { useAuth } from '../../context/AuthContext'
 import { NIVEAU_COULEUR, FAMILLES, fmtPct, fmtDate, fmtNum } from '../../utils/format'
 
 const SEUILS = [
-  ['alerte', 'Seuil du modèle', 'Probabilité à partir de laquelle le modèle juge une opération frauduleuse (choisi sur la validation 2021).', 0.01],
+  ['alerte', 'Seuil du modèle', 'Probabilité à partir de laquelle le modèle juge une opération frauduleuse (choisi sur la période de validation).', 0.01],
   ['urgent', 'Seuil d\'urgence', 'Au-delà, un débit passe en Urgente même sans règle de vidage du compte.', 0.01],
   ['investigation', 'Seuil d\'investigation', 'Score minimal pour qu\'une règle « compte relais » (I1, I2) ouvre une investigation.', 0.01],
   ['nb_regles_s', 'Règles « S » à cumuler', 'Nombre de sorties d\'habitudes (S1-S5) qui déclenchent une demande « Est-ce bien vous ? ».', 1],
@@ -30,6 +30,7 @@ export default function Detection() {
   if (error) return <ErrorBox error={error} onRetry={reload} />
   if (!m || !seuils || !regles) return <Loading />
   const v = m.versions.find((x) => x.actif)
+  const ev = m.evaluation
   const modifie = JSON.stringify(seuils) !== JSON.stringify(m.seuils) || m.regles.some((r) => r.active !== regles[r.code])
 
   const simuler = async () => {
@@ -55,15 +56,28 @@ export default function Detection() {
           <button className="btn btn-primary" onClick={enregistrer} disabled={!modifie}><Save size={15} />Enregistrer</button>
         </>} />
       <div className="grid g-3">
-        <Card title="Modèle en service" subtitle={`${v.algorithme} · version ${v.version} · ${fmtDate(v.entraine_le)}`}>
+        <Card title="Modèle en service" subtitle={`${v.algorithme} · version ${v.version} · chargé le ${fmtDate(v.entraine_le)}`}>
           <dl className="kv" style={{ gridTemplateColumns: '1fr auto' }}>
             <dt>Variables utilisées</dt><dd>{v.ensemble}</dd>
             <dt>Nombre de variables</dt><dd className="num">{v.variables.length}</dd>
-            <dt>PR-AUC (test 2022)</dt><dd className="num">{v.metriques['PR-AUC'].toFixed(3)}</dd>
+            <dt>Seuil de décision</dt><dd className="num" title="Choisi sur la période de validation (meilleur F1)">{fmtPct(v.seuil)}</dd>
+          </dl>
+          <div className="divider" />
+          <div className="small muted" style={{ marginBottom: 6 }}>Évaluation sur l'année de test, jamais vue pendant la mise au point</div>
+          <dl className="kv" style={{ gridTemplateColumns: '1fr auto' }}>
+            {ev && <><dt>Fraudes détectées</dt><dd className="num"><b>{fmtNum(ev.fraudesDetectees)}</b> / {fmtNum(ev.fraudesTest)}</dd></>}
+            <dt>PR-AUC</dt><dd className="num">{v.metriques['PR-AUC'].toFixed(3)}</dd>
             <dt>Précision</dt><dd className="num">{fmtPct(v.metriques['précision'])}</dd>
             <dt>Rappel</dt><dd className="num">{fmtPct(v.metriques.rappel)}</dd>
             <dt>Fausses alertes / 10 000</dt><dd className="num">{v.metriques['fausses alertes / 10 000'].toFixed(2)}</dd>
           </dl>
+          {ev?.sansEtudeTemporelle != null && (
+            <div className="notice t-info" style={{ marginTop: 12, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+              <b>Apport de l'étude temporelle</b>
+              <span className="small">Le même modèle sans les habitudes du client n'atteint qu'une PR-AUC de <b>{ev.sansEtudeTemporelle.toFixed(2)}</b> ;
+                avec les seules habitudes, elle monte à <b>{ev.temporelPur.toFixed(2)}</b>.</span>
+            </div>
+          )}
         </Card>
         <Card title="Seuils du moteur" subtitle="Modifiez puis simulez avant d'enregistrer">
           {SEUILS.map(([cle, libelle, aide, pas]) => (

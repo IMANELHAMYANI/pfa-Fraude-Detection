@@ -1,4 +1,4 @@
-# Base de données FraudSense (PostgreSQL 16)
+# Base de données FraudDetection (PostgreSQL 16)
 
 La base est lancée avec Docker (`docker-compose.yml`) et remplie à partir des résultats des notebooks
 par `python -m fraudsense.db.chargement`. Le schéma est défini dans `src/fraudsense/db/schema.py`.
@@ -21,7 +21,7 @@ Pour consulter la base dans le navigateur : http://localhost:8080. Choisir **Pos
 |---|---|---|
 | Utilisateur, Administrateur, Analyste, ResponsableAgence | `utilisateurs` | héritage en une seule table : la colonne `role` indique la sous-classe ; `agence_id` n'est rempli que pour un responsable d'agence |
 | ClientBancaire | `clients` | + `acces_comptes` (titulaire ou mandataire d'un compte) ; noms fictifs (Berka est anonyme) ; `telephone` pour les SMS |
-| CompteBancaire | `comptes` | + `agences` |
+| CompteBancaire | `comptes` | + `agences` ; `bloque`, `bloque_le`, `bloque_par`, `motif_blocage` : blocage décidé par un analyste |
 | ImportationTransaction | `importations_transactions` | chaque import de fichier ; les opérations elles-mêmes sont dans `operations` |
 | ModeleIA | `modeles` | version, algorithme, seuil, métriques, variables |
 | Prediction | `predictions` | score, niveau et règles déclenchées pour chaque opération scorée |
@@ -46,7 +46,7 @@ chargée : `python -m fraudsense.db.noms_clients`.
 |---|---|---|---|
 | Banque | `agences` | 77 agences (une par district Berka) | 77 |
 | | `clients` | clients Berka et titulaires des comptes mules (noms fictifs, téléphone facultatif) | 5 679 |
-| | `comptes` | comptes, agence, titulaire, carte, crédit | 4 810 |
+| | `comptes` | comptes, agence, titulaire, carte, crédit, blocage | 4 810 |
 | | `acces_comptes` | qui peut agir sur quel compte (titulaire, mandataire) | 5 679 |
 | | `operations` | toutes les opérations (données brutes) | 1 058 975 |
 | | `importations_transactions` | imports de fichiers d'opérations | 1 |

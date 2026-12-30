@@ -13,7 +13,7 @@ const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [ready, setReady] = useState(!getToken())
-  const [refs, setRefs] = useState({ users: {}, agences: {}, regles: {}, dateReference: null })
+  const [refs, setRefs] = useState({ users: {}, agences: {}, regles: {}, dateReference: null, seuilModele: null })
 
   const loadRefs = useCallback(async () => {
     const [annuaire, agences, regles, sante] = await Promise.all([
@@ -23,6 +23,7 @@ export function AuthProvider({ children }) {
       agences: Object.fromEntries(agences.map((a) => [a.id, a])),
       regles: Object.fromEntries(regles.map((r) => [r.code, r])),
       dateReference: sante.dateReference,
+      seuilModele: sante.seuilModele,
     })
   }, [])
 

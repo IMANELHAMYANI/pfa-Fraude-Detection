@@ -10,9 +10,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from fraudsense import config
 from fraudsense.api.dependances import base, json_ok, lignes, page
 from fraudsense.api.securite import ADMIN, vue_utilisateur
 from fraudsense.api.services.commun import TYPES_OPERATION
+from fraudsense.api.services import import_operations as imp
 from fraudsense.api.services.journal import journaliser
 from fraudsense.db import schema as S
 from fraudsense.db.securite import hacher
@@ -121,7 +123,26 @@ def modele(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
     regles = lignes(db.execute(text("SELECT code, famille, libelle, active FROM regles ORDER BY code")))
     repartition = {r[0]: r[1] for r in db.execute(text("SELECT niveau, count(*) FROM predictions GROUP BY 1"))}
     return json_ok({"versions": versions, "seuils": seuils.valeur if seuils else None, "regles": regles,
-                    "predictionsParNiveau": repartition})
+                    "predictionsParNiveau": repartition, "evaluation": _evaluation(versions)})
+
+
+FRAUDES_TEST = 792      # opérations frauduleuses de l'année de test (notebook 07), aucune lecture de la vérité terrain
+
+
+def _evaluation(versions: list[dict]) -> dict | None:
+    """Résultats du notebook 07 utiles à l'administrateur : fraudes détectées sur l'année de test et apport de
+    l'étude temporelle (même modèle sans les variables d'habitudes)."""
+    actif = next((v for v in versions if v.get("actif")), None)
+    if not actif:
+        return None
+    sortie = {"fraudesTest": FRAUDES_TEST, "fraudesDetectees": round(actif["metriques"]["rappel"] * FRAUDES_TEST)}
+    try:
+        abl = pd.read_csv(config.METRICS / "ablation_variables.csv", index_col=0)
+        sortie["sansEtudeTemporelle"] = float(abl.loc[abl.index.str.startswith("D."), "PR-AUC"].iloc[0])
+        sortie["temporelPur"] = float(abl.loc[abl.index.str.startswith("E."), "PR-AUC"].iloc[0])
+    except (OSError, IndexError, KeyError):
+        pass
+    return sortie
 
 
 class MajRegle(BaseModel):
@@ -187,9 +208,6 @@ def enregistrer_seuils(corps: Seuils, u: S.Utilisateur = Depends(ADMIN), db: Ses
 
 # --- Importations ----------------------------------------------------------------------------------------
 
-COLONNES_REQUISES = ["compte", "horodatage", "type_operation", "montant"]
-
-
 @routeur.get("/importations")
 def importations(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
     return lignes(db.execute(text("""
@@ -199,54 +217,61 @@ def importations(u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base))
         ORDER BY i.importee_le DESC""")))
 
 
+async def _lire_et_controler(fichier: UploadFile, db: Session):
+    """Lecture du CSV et contrôle qualité commun à la vérification et à l'import."""
+    if not fichier.filename.lower().endswith(".csv"):
+        return None, 0, ["Format incompatible : seuls les fichiers CSV sont acceptés."], []
+    try:
+        df = imp.lire_csv(await fichier.read())
+    except Exception as e:  # fichier illisible
+        return None, 0, [f"Fichier illisible : {e}"], []
+    valides, erreurs, avertissements = imp.controler(db, df)
+    return valides, len(df), erreurs, avertissements
+
+
+def _enregistrer(db, u, fichier, nb, nb_valides, erreurs, rapport, statut):
+    db.add(S.ImportationTransaction(utilisateur_id=u.utilisateur_id, nom_fichier=fichier.filename, nb_lignes=nb,
+                                    nb_acceptees=0 if erreurs else nb_valides,
+                                    nb_rejetees=nb if erreurs else nb - nb_valides, statut=statut, rapport=rapport))
+
+
 @routeur.post("/importations/verifier")
 async def verifier_import(fichier: UploadFile = File(...), u: S.Utilisateur = Depends(ADMIN), db: Session = Depends(base)):
-    """Contrôle qualité d'un fichier CSV d'opérations : format, colonnes, types, montants, dates, comptes connus,
-    doublons. Le résultat est enregistré comme une importation (statut VERIFIEE ou REJETEE)."""
-    erreurs, avertissements, nb, rejetees = [], [], 0, 0
-    if not fichier.filename.lower().endswith(".csv"):
-        erreurs.append("Format incompatible : seuls les fichiers CSV sont acceptés.")
-    else:
-        try:
-            df = pd.read_csv(io.BytesIO(await fichier.read()), sep=None, engine="python", nrows=200_000)
-        except Exception as e:  # fichier illisible
-            df = None
-            erreurs.append(f"Fichier illisible : {e}")
-        if df is not None:
-            nb = len(df)
-            manquantes = [c for c in COLONNES_REQUISES if c not in df.columns]
-            if manquantes:
-                erreurs.append("Colonnes manquantes : " + ", ".join(manquantes))
-            else:
-                montant = pd.to_numeric(df["montant"], errors="coerce")
-                date = pd.to_datetime(df["horodatage"], errors="coerce")
-                numeros = {n for (n,) in db.execute(text("SELECT numero FROM comptes"))}
-                problemes = {
-                    "montant absent, non numérique ou négatif": montant.isna() | (montant <= 0),
-                    "date illisible": date.isna(),
-                    "type d'opération inconnu": ~df["type_operation"].isin(TYPES_OPERATION),
-                    "compte inconnu": ~df["compte"].astype(str).str.upper().isin(numeros),
-                }
-                invalide = pd.Series(False, index=df.index)
-                for libelle, masque in problemes.items():
-                    if masque.any():
-                        avertissements.append(f"{int(masque.sum())} ligne(s) : {libelle}")
-                    invalide |= masque
-                if (doublons := df.duplicated()).any():
-                    avertissements.append(f"{int(doublons.sum())} doublon(s)")
-                    invalide |= doublons
-                rejetees = int(invalide.sum())
-                if rejetees == nb:
-                    erreurs.append("Aucune ligne valide.")
+    """Contrôle qualité d'un fichier CSV d'opérations sans rien importer : format, colonnes, montants, dates,
+    comptes connus et non bloqués, chronologie, doublons. Enregistré comme une importation VERIFIEE ou REJETEE."""
+    valides, nb, erreurs, avertissements = await _lire_et_controler(fichier, db)
+    nv = 0 if valides is None else len(valides)
     statut = "REJETEE" if erreurs else "VERIFIEE"
-    rapport = {"erreurs": erreurs, "avertissements": avertissements, "colonnesRequises": COLONNES_REQUISES}
-    db.add(S.ImportationTransaction(utilisateur_id=u.utilisateur_id, nom_fichier=fichier.filename, nb_lignes=nb,
-                                    nb_acceptees=nb - rejetees if not erreurs else 0,
-                                    nb_rejetees=rejetees if not erreurs else nb, statut=statut, rapport=rapport))
+    rapport = {"erreurs": erreurs, "avertissements": avertissements, "colonnesRequises": imp.COLONNES_REQUISES}
+    _enregistrer(db, u, fichier, nb, nv, erreurs, rapport, statut)
     journaliser(db, u.utilisateur_id, "VERIFICATION_IMPORT", fichier.filename, {"statut": statut})
     db.commit()
-    return {"valide": not erreurs, "statut": statut, "lignes": nb, "acceptees": nb - rejetees if not erreurs else 0,
-            "rejetees": rejetees if not erreurs else nb, **rapport}
+    return {"valide": not erreurs, "statut": statut, "lignes": nb, "acceptees": 0 if erreurs else nv,
+            "rejetees": nb if erreurs else nb - nv, **rapport}
+
+
+@routeur.post("/importations")
+async def importer_fichier(fichier: UploadFile = File(...), u: S.Utilisateur = Depends(ADMIN),
+                           db: Session = Depends(base)):
+    """Importe et analyse les opérations valides : variables, score, règles, niveaux, explications et dossiers
+    d'alerte. Les nouvelles alertes apparaissent aussitôt chez les analystes."""
+    valides, nb, erreurs, avertissements = await _lire_et_controler(fichier, db)
+    nv = 0 if valides is None else len(valides)
+    rapport = {"erreurs": erreurs, "avertissements": avertissements, "colonnesRequises": imp.COLONNES_REQUISES}
+    if not erreurs:
+        try:
+            rapport["analyse"] = imp.importer(db, valides, fichier.filename)
+        except Exception as e:
+            db.rollback()
+            erreurs.append(f"Analyse impossible : {e}")
+    statut = "REJETEE" if erreurs else "TERMINEE"
+    _enregistrer(db, u, fichier, nb, nv, erreurs, rapport, statut)
+    journaliser(db, u.utilisateur_id, "IMPORT_OPERATIONS", fichier.filename,
+                {"statut": statut, **({"alertes": [a["alerte"] for a in rapport["analyse"]["alertesCreees"]]}
+                                      if "analyse" in rapport else {})})
+    db.commit()
+    return {"valide": not erreurs, "statut": statut, "lignes": nb, "acceptees": 0 if erreurs else nv,
+            "rejetees": nb if erreurs else nb - nv, **rapport}
 
 
 # --- SMS aux clients : configuration, numéros de téléphone, SMS de test --------------------------------
@@ -318,7 +343,7 @@ def sms_test(corps: SmsTest, u: S.Utilisateur = Depends(ADMIN), db: Session = De
         raise HTTPException(422, "Numéro de téléphone invalide")
     if ServiceNotification(db).envois_du_jour() >= c["maxParJour"]:
         raise HTTPException(429, f"Quota de {c['maxParJour']} SMS par jour atteint.")
-    texte = texte_gsm("FraudSense : message de test. Le service SMS fonctionne.")
+    texte = texte_gsm("FraudDetection : message de test. Le service SMS fonctionne.")
     r = canal_sms(c).envoyer(numero, texte)
     db.add(S.EnvoiMessage(canal="SMS", fournisseur=r.fournisseur, destinataire=masquer(numero), texte=texte,
                           statut=r.statut, reference=r.reference, erreur=r.erreur, envoye_le=datetime.now(),

@@ -1,8 +1,8 @@
-# FraudSense : plateforme intelligente de détection des fraudes bancaires
+# FraudDetection : plateforme intelligente de détection des fraudes bancaires
 
 Projet de fin d'année (PFA), EMSI, 2026-2027, encadré par Prof. Houda Orchi.
 
-FraudSense compare **chaque opération aux habitudes de son propre client** : montants, heures, bénéficiaires,
+FraudDetection compare **chaque opération aux habitudes de son propre client** : montants, heures, bénéficiaires,
 rythme du mois. Un moteur hybride (modèle LightGBM + règles métier lisibles) décide de l'action, et l'analyste
 voit pourquoi. L'application couvre tout le parcours : détection, dossier d'alerte, SMS au client, réponse du
 client depuis son téléphone, décision de l'analyste.
@@ -62,8 +62,12 @@ vous ? »), *Investigation* (seul l'analyste est prévenu, possible compte relai
 | ![Modèle, règles et seuils](docs/captures/07_admin_detection.png) | <img src="docs/captures/06_reponse_client.png" alt="Réponse du client sur téléphone" width="240"> |
 
 - **Analyste** : alertes, dossier (score, règles, explication SHAP, comparaison aux habitudes), transactions,
-  analyse temporelle, graphe transactionnel, envoi du SMS au client, décision Fraude ou Fausse alerte.
-- **Administrateur** : utilisateurs, rôles, agences, importations, modèle, règles et seuils avec simulation
+  analyse temporelle, graphe transactionnel, envoi du SMS au client, **blocage de la carte et du compte**,
+  décision Fraude ou Fausse alerte. Une alerte déclenchée par les règles d'habitude (score du modèle sous son
+  seuil) affiche « Règles S1 + S2 » au lieu d'un score trompeur.
+- **Administrateur** : utilisateurs, rôles, agences, **import d'un fichier d'opérations réellement analysé**
+  (variables, score, règles, dossiers d'alerte transmis aux analystes ; fichier d'exemple fourni), modèle, règles
+  et seuils avec simulation
   « et si ? », numéros de téléphone des clients et SMS, journal d'activité.
 - **Responsable d'agence** : indicateurs, alertes et notifications de son agence, en lecture seule.
 - **Assistant IA** (les trois profils) : un LLM (Groq) répond en français en appelant des outils exécutés avec les
@@ -101,14 +105,23 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # valeur à mettr
 docker compose up -d
 python -m fraudsense.db.chargement --reinitialiser
 
-# 4. API (terminal 1)
-uvicorn fraudsense.api.main:app --reload --port 8000
-
-# 5. Interface (terminal 2)
+# 4. Interface : une seule fois
 cd frontend
 npm install
-npm run dev
+cd ..
 ```
+
+**Lancement en un clic** : double-cliquer sur `lancer.bat` (Docker, base, API, interface et navigateur), et sur
+`arreter.bat` pour tout arrêter. À la main, dans deux terminaux :
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn fraudsense.api.main:app --reload --port 8000 --app-dir src
+cd frontend; npm run dev
+```
+
+Dates de démonstration : les notebooks travaillent sur la chronologie 2017-2022 ; l'application avance ces dates
+de 208 semaines (jours de la semaine conservés) pour que les données finissent fin décembre 2026
+(`fraudsense.db.decaler_dates`, appliqué une seule fois au démarrage de l'API).
 
 Ouvrir http://localhost:5173. Documentation interactive de l'API : http://localhost:8000/docs.
 
